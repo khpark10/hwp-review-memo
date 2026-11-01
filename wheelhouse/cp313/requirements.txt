@@ -1,0 +1,5 @@
+# Reference environment: Windows x64 / Python 3.12.10 (2026-10-27).
+# These versions were installed in the working environment; other versions are not ruled out.
+pywin32==312
+lxml==6.1.1
+Pillow==12.3.0

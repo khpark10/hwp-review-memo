@@ -1,0 +1,3 @@
+# install_offline.py가 SHA256SUMS.json으로 바이트 단위 검증을 하므로
+# clone 시 줄바꿈(CRLF) 변환을 하지 않는다.
+* -text

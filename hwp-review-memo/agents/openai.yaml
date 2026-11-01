@@ -1,0 +1,4 @@
+interface:
+  display_name: "한글 검토 메모"
+  short_description: "한글 문서를 검토해 본문은 그대로 두고 메모로 의견을 답니다"
+  default_prompt: "Use $hwp-review-memo to review this HWP/HWPX document and attach my findings as Korean memos without editing the body."
