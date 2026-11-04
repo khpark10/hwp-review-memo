@@ -1,0 +1,256 @@
+{
+  "scope": "Repository code and synthetic inputs; no live model or COM calls.",
+  "controls_passed": [
+    "correct equation accepted",
+    "large equation mismatch found",
+    "grouped-header table mismatch found"
+  ],
+  "cases": [
+    {
+      "case": "formula: 100천원 × 2 = 0천원",
+      "gap_reproduced": true,
+      "expected": "Flag nonzero product reported as zero.",
+      "actual": []
+    },
+    {
+      "case": "formula: 100 × 2 = 201",
+      "gap_reproduced": true,
+      "expected": "Do not silently allow 2% for an exact equation.",
+      "actual": []
+    },
+    {
+      "case": "formula: 0.1 × 2 = 0.8",
+      "gap_reproduced": true,
+      "expected": "Use displayed precision, not a universal 1-unit floor.",
+      "actual": []
+    },
+    {
+      "case": "formula: 100 × (2 + 3) = 900",
+      "gap_reproduced": true,
+      "expected": "Evaluate supported grammar or report unreviewed syntax.",
+      "actual": []
+    },
+    {
+      "case": "division_by_zero",
+      "gap_reproduced": true,
+      "expected": "Record invalid equation and continue checking the rest of the document.",
+      "actual": {
+        "exception": "ZeroDivisionError",
+        "message": "float division by zero"
+      }
+    },
+    {
+      "case": "flat_total_column",
+      "gap_reproduced": true,
+      "expected": "Find the deliberately incorrect total without requiring the LLM to calculate.",
+      "actual": {
+        "pipeline": [],
+        "standalone_general_checker": [
+          [
+            3,
+            "'계' 열 2열: 적힌 값 999 / 오른쪽 2열 합 100 (차 899)"
+          ]
+        ],
+        "detected_header_rows": 1
+      }
+    },
+    {
+      "case": "flat_total_row",
+      "gap_reproduced": true,
+      "expected": "Find the deliberately incorrect total without requiring the LLM to calculate.",
+      "actual": {
+        "pipeline": [],
+        "standalone_general_checker": [
+          [
+            3,
+            "'합계' 행 2열: 적힌 값 999 / 아래 2행 합 100 (차 899)"
+          ]
+        ],
+        "detected_header_rows": 0
+      }
+    },
+    {
+      "case": "numeric_year_headers",
+      "gap_reproduced": true,
+      "expected": "Find the deliberately incorrect total without requiring the LLM to calculate.",
+      "actual": {
+        "pipeline": [],
+        "standalone_general_checker": [
+          [
+            3,
+            "'계' 행 3열: 적힌 값 2,026 / 아래 2행 합 80 (차 1,946)"
+          ],
+          [
+            3,
+            "'계' 행 4열: 적힌 값 2,027 / 아래 2행 합 120 (차 1,907)"
+          ],
+          [
+            4,
+            "'계' 열 2열: 적힌 값 999 / 오른쪽 2열 합 100 (차 899)"
+          ]
+        ],
+        "detected_header_rows": 1
+      }
+    },
+    {
+      "case": "single_data_row",
+      "gap_reproduced": true,
+      "expected": "Find the deliberately incorrect total without requiring the LLM to calculate.",
+      "actual": {
+        "pipeline": [],
+        "standalone_general_checker": [
+          [
+            4,
+            "'계' 열 2열: 적힌 값 999 / 오른쪽 2열 합 100 (차 899)"
+          ]
+        ],
+        "detected_header_rows": 2
+      }
+    },
+    {
+      "case": "exact_count_off_by_one",
+      "gap_reproduced": true,
+      "expected": "Find the deliberately incorrect total without requiring the LLM to calculate.",
+      "actual": {
+        "pipeline": [],
+        "standalone_general_checker": [
+          [
+            4,
+            "'계' 열 2열: 적힌 값 11 / 오른쪽 2열 합 10 (차 1)"
+          ]
+        ],
+        "detected_header_rows": 2
+      }
+    },
+    {
+      "case": "amount_comparison: 1,000백만원 / 1000백만원",
+      "gap_reproduced": true,
+      "expected": "Equal numeric amounts must not produce a discrepancy.",
+      "actual": [
+        {
+          "src": "규칙:개요대조",
+          "type": "수치",
+          "line": 3,
+          "quote": "1000백만원",
+          "text": "[검토-수치] 검토의견서의 총사업비(1000백만원)가 사업개요(1,000백만원)와 다릅니다. 맞춰 주세요."
+        }
+      ]
+    },
+    {
+      "case": "amount_comparison: 100.5백만원 / 100.7백만원",
+      "gap_reproduced": true,
+      "expected": "Compare complete decimals, not suffixes 5 and 7.",
+      "actual": [
+        {
+          "src": "규칙:개요대조",
+          "type": "수치",
+          "line": 3,
+          "quote": "100.7백만원",
+          "text": "[검토-수치] 검토의견서의 총사업비(7백만원)가 사업개요(5백만원)와 다릅니다. 맞춰 주세요."
+        }
+      ]
+    },
+    {
+      "case": "invented_numeric_memo",
+      "gap_reproduced": true,
+      "expected": "Block arithmetic claims without program-verified provenance before writing memos.",
+      "actual": {
+        "summary": {
+          "file": "sample",
+          "memos": 1,
+          "dropped": 0,
+          "rule": 0,
+          "llm_calls": 2,
+          "llm_failed": 0,
+          "llm_sec": 0,
+          "status": "삽입 생략(--no-apply)"
+        },
+        "memos": [
+          {
+            "anchor": "100천원 × 2 = 300천원",
+            "type": "수치",
+            "text": "[검토-수치] 정확한 계산 결과는 999천원입니다. 999천원으로 고쳐 주세요.",
+            "source": "LLM:숫자판정"
+          }
+        ]
+      }
+    },
+    {
+      "case": "missing_numeric_result",
+      "gap_reproduced": true,
+      "expected": "Every candidate ID must receive a valid decision, or remain explicitly unreviewed.",
+      "actual": {
+        "summary": {
+          "file": "sample",
+          "memos": 0,
+          "dropped": 0,
+          "rule": 0,
+          "llm_calls": 2,
+          "llm_failed": 0,
+          "llm_sec": 0,
+          "status": "메모 없음(메모본 미생성)"
+        },
+        "memos": []
+      }
+    },
+    {
+      "case": "ungrounded_consistency",
+      "gap_reproduced": true,
+      "expected": "Block arithmetic claims without program-verified provenance before writing memos.",
+      "actual": {
+        "summary": {
+          "file": "sample",
+          "memos": 1,
+          "dropped": 0,
+          "rule": 0,
+          "llm_calls": 2,
+          "llm_failed": 0,
+          "llm_sec": 0,
+          "status": "삽입 생략(--no-apply)"
+        },
+        "memos": [
+          {
+            "anchor": "사업량 : 40개",
+            "type": "수치",
+            "text": "[검토-수치] 40개에 2를 곱하면 999개입니다. 999개로 고쳐 주세요.",
+            "source": "LLM:앞뒤모순"
+          }
+        ]
+      }
+    },
+    {
+      "case": "invalid_schema_accepted",
+      "gap_reproduced": true,
+      "expected": "Validate required properties and types locally, even if the backend promises a schema.",
+      "actual": {
+        "response": {},
+        "failed": 0
+      }
+    },
+    {
+      "case": "truncated_batch_not_marked_incomplete",
+      "gap_reproduced": true,
+      "expected": "Partial recovery must preserve an incomplete status and retry missing candidate IDs.",
+      "actual": {
+        "response": {
+          "results": [
+            {
+              "id": 1,
+              "is_issue": false,
+              "memo": ""
+            }
+          ]
+        },
+        "failed": 0
+      }
+    },
+    {
+      "case": "unrelated_findings_deduplicated",
+      "gap_reproduced": true,
+      "expected": "Deduplicate by entity, unit, source cells, and operation, not a shared number.",
+      "actual": true
+    }
+  ],
+  "gap_count": 18,
+  "case_count": 18
+}
