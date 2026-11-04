@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import hwp_core
 import hwpx_doc
-from insert_memo import insert_memos
+from insert_memo import insert_memos, merge_overlapping
 from extract import ensure_hwpx
 
 
@@ -55,6 +55,8 @@ def review_complete(rep, orig_stats, roundtrip_required=True):
             and not any(rep.get(k) for k in ("duplicate", "missing", "unplanted", "unmatched"))
             and rep.get("body_unchanged") is True
             and all(orig_stats.get(k) == rep.get("stats", {}).get(k) for k in preserved_keys)
+            and rep.get("pairing", {}).get("paired") == total
+            and rep.get("pairing", {}).get("numbers_in_order") is True
             and (not roundtrip_required or rep.get("roundtrip") is True))
 
 
@@ -218,6 +220,10 @@ def main():
     hwpx_doc.check_review_scope(hwpx, for_insert=True)
     orig_stats = hwpx_doc.document_stats(hwpx)
     print("      원본 통계:", orig_stats)
+    # 한 문단에서 앵커가 겹치면 메모 안에 메모가 생겨 짝이 어긋나므로 앞 메모에 합친다
+    memos, merged = merge_overlapping(memos, hwpx_doc.paragraph_texts(hwpx))
+    for m in merged:
+        print(f"      앵커 겹침 → 합침: '{m['merged'][:30]}' → '{m['into'][:30]}'")
 
     if not args.apply:
         # HWPX는 한글 없이 점검한다. HWP는 위에서 최초 변환이 필요하다.
@@ -252,6 +258,9 @@ def main():
     for item in rep.get("duplicate", []):
         print(f"      중복 {item['count']}회: {item['anchor']}")
     print(f"      왕복 검증: {roundtrip_label(rep.get('roundtrip'))}")
+    pr = rep.get("pairing", {})
+    print(f"      메모 시작·끝 짝: {pr.get('paired')}/{pr.get('memos')}"
+          f" / 번호 순서 {'정상' if pr.get('numbers_in_order') else '어긋남'}")
     print(f"      본문 문자열: {'일치' if rep.get('body_unchanged') else '불일치'}")
     print(fmt_stats(orig_stats, rep.get("stats", {})))
     report_failed = False

@@ -293,8 +293,33 @@ def set_memo_text(field, text, char_pr="1"):
     p.append(build_linesegarray(text))
 
 
+def memo_pairing(root):
+    """메모 필드마다 시작(fieldBegin) 바로 다음 필드 표시가 자기 끝(fieldEnd)인지 센다.
+
+    짝이 어긋난 파일은 한글이 다시 저장하거나 메모를 지운 뒤 저장하면 손상된다.
+    """
+    seq = [el for el in root.iter(P + "fieldBegin", P + "fieldEnd")]
+    memos = [b for b in seq if b.tag == P + "fieldBegin" and b.get("type") == "MEMO"]
+    paired = 0
+    for i, el in enumerate(seq[:-1]):
+        nxt = seq[i + 1]
+        if (el.get("type") == "MEMO" and el.tag == P + "fieldBegin"
+                and nxt.tag == P + "fieldEnd" and nxt.get("beginIDRef") == el.get("id")):
+            paired += 1
+    numbers = [int(ip.text) for fb in memos for ip in fb.iter(P + "integerParam")
+               if ip.get("name") == "Number" and (ip.text or "").isdigit()]
+    return {"memos": len(memos), "paired": paired,
+            "numbers_in_order": numbers == sorted(numbers)}
+
+
 def renumber_memos(root):
-    """메모 번호/ID/Command를 문서 순서대로 1..N 으로 정리."""
+    """사용하지 않는다(2026-11-02).
+
+    한글은 메모를 만든 순서로 Number/ID/Command를 매기고 그 값으로 시작·끝을 잇는다.
+    XML에서 이 값을 문서 순서로 고쳐 쓰면, 한글이 다시 저장할 때 fieldEnd를 다른 메모에
+    붙여 짝이 어긋나고(메모 삭제 후 저장 시 손상, 큰 문서는 재저장만으로 안 열림),
+    번호를 문서 순서로 맞추려면 메모를 문서 순서대로 만든다(insert_memo.insert_memos).
+    """
     n = 0
     for fb in iter_memos(root):
         n += 1

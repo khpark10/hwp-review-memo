@@ -7,7 +7,9 @@
     InsertFieldMemo를 실행하면 그 지점에 빈 메모 필드가 생긴다.
   · 메모 내용은 COM 타이핑으로 넣지 않는다. 두 번째 메모부터 커서가 앞 메모
     내부에 머무는 문제가 있어서, XML 후처리로 subList에 직접 써 넣는다.
-  · 메모 번호는 마지막에 문서 순서대로 다시 매긴다(중간 실패로 번호가 밀리는 문제 방지).
+  · 메모는 문서 순서대로 만든다. 한글이 만든 순서로 번호를 매기므로 번호가 저절로
+    문서 순서가 된다. XML에서 번호(Number/ID/Command)를 고쳐 쓰면 한글이 다시 저장할 때
+    메모 시작·끝 짝이 어긋나 파일이 손상되므로 절대 고치지 않는다(2026-11-02 확인).
 """
 import json
 import os
@@ -31,6 +33,49 @@ def check_anchor(text, anchor):
     if not anchor:
         return 0
     return text.count(anchor)
+
+
+# ── 같은 문단에서 겹치는 앵커 합치기 ─────────────────────────────────────
+def merge_overlapping(memos, paras):
+    """한 문단 안에서 앵커 범위가 겹치는 메모를 앞 메모 하나로 합친다.
+
+    한글은 찾은 문구 전체를 메모 범위로 잡는다. 범위가 겹치면 메모 안에 메모가 생겨
+    시작·끝 짝이 어긋나고(다시 저장·메모 삭제 시 손상 위험), 일부만 겹치면 앞 메모의
+    끝 표시가 뒤 앵커를 갈라 한글 찾기가 실패해 메모가 빠진다(unplanted).
+    Returns (합친 메모 목록, [{"into": 앞 앵커, "merged": 뒤 앵커}])
+    """
+    def pos(m):
+        a = (m.get("anchor") or "").strip()
+        if not a or hwpx_doc.count_in_paragraphs(paras, a) != 1:
+            return None          # 없거나 여러 번 나오는 앵커는 뒤에서 따로 보고한다
+        for i, p in enumerate(paras):
+            k = p.find(a)
+            if k >= 0:
+                return (i, k, k + len(a))
+        return None
+
+    keyed = [(pos(m), n, m) for n, m in enumerate(memos)]
+    absorbed = {}            # 뒤 메모 번호 -> 합쳐질 앞 메모 번호
+    head = None
+    for p, n, m in sorted((x for x in keyed if x[0]), key=lambda x: (x[0][0], x[0][1], x[1])):
+        if head and head[0][0] == p[0] and p[1] < head[0][2]:
+            absorbed[n] = head[1]
+            continue
+        head = (p, n)
+    if not absorbed:
+        return list(memos), []
+
+    out, merged = [], []
+    for p, n, m in keyed:
+        if n in absorbed:
+            continue
+        extra = sorted((k for k, h in absorbed.items() if h == n), key=lambda k: keyed[k][0][1])
+        if extra:
+            m = dict(m)
+            m["text"] = " / ".join([m["text"].strip()] + [memos[k]["text"].strip() for k in extra])
+            merged += [{"into": m["anchor"], "merged": memos[k]["anchor"]} for k in extra]
+        out.append(m)
+    return out, merged
 
 
 # ── COM: 빈 메모 필드만 심기 ──────────────────────────────────────────────
@@ -234,9 +279,10 @@ def insert_memos(src_hwpx, memos, workdir, roundtrip_save=True):
         raise RuntimeError("작업 파일을 만들지 못했습니다(파일이 잠겨 있음).")
 
     paras = hwpx_doc.paragraph_texts(work)
+    memos, merged = merge_overlapping(memos, paras)
     report = {"total": len(memos), "unique_ok": 0, "duplicate": [],
               "missing": [], "planted": 0, "filled": 0, "verified": 0,
-              "details": []}
+              "details": [], "merged_overlap": merged}
 
     # 1) 앵커 검증
     usable = []
@@ -260,6 +306,15 @@ def insert_memos(src_hwpx, memos, workdir, roundtrip_save=True):
     if not usable:
         return None, report
 
+    # 문서 순서대로 만든다: 한글 메모 번호가 생성 순서를 따르므로 번호를 따로 고칠 필요가 없다
+    def doc_pos(item):
+        for i, p in enumerate(paras):
+            k = p.find(item[0])
+            if k >= 0:
+                return (i, k)
+        return (len(paras), 0)
+    usable.sort(key=doc_pos)
+
     # 2) 빈 메모 필드 심기 (한글을 딱 1회만 연다. 못 찾은 앵커는 자동 재시도)
     planted, used = plant_memo_fields(work, [a for a, _ in usable])
     report["planted"] = len(planted)
@@ -275,13 +330,13 @@ def insert_memos(src_hwpx, memos, workdir, roundtrip_save=True):
     report["filled"] = res["filled"]
     report["unmatched"] = res["unmatched"]
 
-    # 4) 번호 정리
-    renumber(work)
-
-    # 5) 한글 왕복 (호환 검증 + 정규화)
+    # 4) 한글 왕복 (호환 검증 + 정규화). 번호는 고치지 않는다(renumber 금지).
     report["roundtrip"] = roundtrip(work) if roundtrip_save else "skipped"
 
-    # 6) 검증
+    # 5) 검증: 내용 + 메모 시작·끝 짝(어긋나면 재저장·메모 삭제 시 손상)
+    import zipfile
+    with zipfile.ZipFile(work) as z:
+        report["pairing"] = hwpx_doc.memo_pairing(etree.fromstring(z.read("Contents/section0.xml")))
     ok, total, details = verify(work, usable)
     report["verified"] = ok
     report["verify_total"] = total

@@ -16,7 +16,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 SKILL_NAME = "hwp-review-memo"
-RELEASE = "2026.11.01.1"
+RELEASE = "2026.11.04.1"
 AGENTS = ("claude", "codex", "dsh", "opencode", "pi")
 LABELS = {"claude": "Claude Code", "codex": "Codex", "dsh": "DeepSeek Harness (DSH)",
           "opencode": "OpenCode", "pi": "Pi", "agents": "Shared Agent Skills"}
