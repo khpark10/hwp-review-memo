@@ -537,38 +537,53 @@ def _para_line(p):
     return "".join(out)
 
 
-def _cell_text(tc):
+def _cell_text(tc, inner=None):
+    """칸의 글자. 칸 안의 표는 자리에 ▦를 찍고 inner에 모은다(표 뒤에 따로 펼친다)."""
     parts = []
     for sub in tc.findall(P + "subList"):
         for p in sub.findall(P + "p"):
             t = _para_line(p).strip()
+            tbls = [o for run in p.findall(P + "run") for o in run if o.tag == P + "tbl"]
+            if tbls and inner is not None:
+                inner.extend(tbls)
+                t = (t + " " if t else "") + "▦" * len(tbls)
             if t:
                 parts.append(t)
     return " ⏎ ".join(parts)
 
 
-def _table_lines(tbl, depth):
+def _table_lines(tbl, depth, where=None):
+    """표 하나를 행·열 격자로. 칸 안의 표(세부내역·산출내역 등)는 이 표 바로 뒤에
+    한 단계 들여 써서 같은 형식으로 이어 펼친다. where는 바깥 표에서의 위치."""
     rows = tbl.findall(P + "tr")
     ncol = int(tbl.get("colCnt") or 1)
     nrow = int(tbl.get("rowCnt") or len(rows))
     grid = [[None] * ncol for _ in range(max(nrow, len(rows)))]
+    nested = []          # (행, 열, [칸 안의 표])
     for tr in rows:
         for tc in tr.findall(P + "tc"):
             a, sp = tc.find(P + "cellAddr"), tc.find(P + "cellSpan")
             r0, c0 = int(a.get("rowAddr")), int(a.get("colAddr"))
             rs, cs = (int(sp.get("rowSpan")), int(sp.get("colSpan"))) if sp is not None else (1, 1)
+            inner = []
+            text = _cell_text(tc, inner)
+            if inner:
+                nested.append((r0 + 1, c0 + 1, inner))
             for rr in range(r0, r0 + rs):
                 for cc in range(c0, c0 + cs):
                     while rr >= len(grid):
                         grid.append([None] * ncol)
                     while cc >= len(grid[rr]):
                         grid[rr].append(None)
-                    grid[rr][cc] = (_cell_text(tc) if (rr, cc) == (r0, c0)
+                    grid[rr][cc] = (text if (rr, cc) == (r0, c0)
                                     else ("↑" if rr > r0 else "←"))
     ind = "  " * depth
-    lines = [f"{ind}┌표 {len(grid)}행x{ncol}열"]
+    lines = [f"{ind}┌표 {len(grid)}행x{ncol}열" + (f" ▦ {where}" if where else "")]
     lines += [ind + "│ " + " | ".join("" if c is None else c for c in row) for row in grid]
     lines.append(ind + "└")
+    for r, c, inner in nested:
+        for t in inner:
+            lines.extend(_table_lines(t, depth + 1, f"바깥 표 {r}행 {c}열 칸 안"))
     return lines
 
 
@@ -576,6 +591,7 @@ def dump_with_tables(path):
     """본문 문단과 표(행·열 격자, 병합 셀은 ←/↑)를 읽는 순서대로 펼친다.
 
     model.txt에는 표 셀 내용이 빠지므로 수치 검토는 이 덤프로 한다.
+    표 칸 안의 표는 칸에 ▦를 찍고 바깥 표 바로 뒤에 들여 써서 펼친다.
     """
     root = read_sections(path)
     lines = []

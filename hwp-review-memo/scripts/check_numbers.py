@@ -200,7 +200,6 @@ def check_finance(lines):
         if L.startswith("│") and "총사업비" in L and ("기 투 자" in L or "기투자" in L):
             hdr = [c.strip() for c in L[1:].split("|")]
             year = next((h for h in hdr if "소요액" in h), "")
-            out.append((i + 1, f"재원계획표 머리글: {year}"))
             rows, j = {}, i + 1
             while j < len(lines) and lines[j].strip().startswith("│"):
                 cells = [c.strip() for c in lines[j].strip()[1:].split("|")]
@@ -211,6 +210,12 @@ def check_finance(lines):
                         if not (lab == "계" and norm(cells[1]) in ("확보", "미확보")):
                             rows[lab] = vals
                 j += 1
+            if not any(lab in FUND + PROC for lab in rows):
+                # 머리글만 같고 재원·공정 행이 없는 표(예: 분야별 총괄표 '구분|사업수|총사업비|기투자|…')는
+                # 재원계획표가 아니다. 그대로 보면 '계 행이 비어 있음'이 거짓으로 뜬다.
+                i = j
+                continue
+            out.append((i + 1, f"재원계획표 머리글: {year}"))
             tot = rows.get("계")
             if tot is None or all(v is None for v in tot):
                 out.append((i + 1, "재원계획표 '계' 행이 비어 있음"))
