@@ -220,9 +220,7 @@ def roundtrip(hwpx):
 
 # ── 앵커 기준 검증 ────────────────────────────────────────────────────────
 def verify(hwpx, mapping):
-    import zipfile
-    z = zipfile.ZipFile(hwpx)
-    root = etree.fromstring(z.read("Contents/section0.xml"))
+    root = hwpx_doc.read_sections(hwpx)
     got = []
     for fb in hwpx_doc.iter_memos(root):
         got.append((hwpx_doc.anchor_after(fb), hwpx_doc.memo_text(fb)))
@@ -306,13 +304,16 @@ def insert_memos(src_hwpx, memos, workdir, roundtrip_save=True):
     if not usable:
         return None, report
 
-    # 문서 순서대로 만든다: 한글 메모 번호가 생성 순서를 따르므로 번호를 따로 고칠 필요가 없다
+    # 문서 순서대로 만든다: 한글 메모 번호가 생성 순서를 따르므로 번호를 따로 고칠 필요가 없다.
+    # XML 순서가 아니라 읽는 순서다(표가 같은 문단 글자보다 앞에 있으면 표 셀이 먼저).
+    order = hwpx_doc.reading_order(work)
+
     def doc_pos(item):
         for i, p in enumerate(paras):
             k = p.find(item[0])
             if k >= 0:
-                return (i, k)
-        return (len(paras), 0)
+                return order(i, k)
+        return (float("inf"), 0)
     usable.sort(key=doc_pos)
 
     # 2) 빈 메모 필드 심기 (한글을 딱 1회만 연다. 못 찾은 앵커는 자동 재시도)
@@ -334,9 +335,7 @@ def insert_memos(src_hwpx, memos, workdir, roundtrip_save=True):
     report["roundtrip"] = roundtrip(work) if roundtrip_save else "skipped"
 
     # 5) 검증: 내용 + 메모 시작·끝 짝(어긋나면 재저장·메모 삭제 시 손상)
-    import zipfile
-    with zipfile.ZipFile(work) as z:
-        report["pairing"] = hwpx_doc.memo_pairing(etree.fromstring(z.read("Contents/section0.xml")))
+    report["pairing"] = hwpx_doc.memo_pairing(hwpx_doc.read_sections(work))
     ok, total, details = verify(work, usable)
     report["verified"] = ok
     report["verify_total"] = total

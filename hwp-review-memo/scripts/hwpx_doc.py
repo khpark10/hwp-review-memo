@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 """hwpx_doc.py — HWPX 구조 파싱/재작성 유틸.
 
-한글 메모는 section0.xml 안에서 <hp:fieldBegin type="MEMO"> ... </hp:fieldBegin>
+본문은 구역마다 Contents/section0.xml, section1.xml … 로 나뉘어 있다(용지 방향·쪽 번호
+등을 바꾸면 구역이 늘어난다). 읽기·쓰기는 모든 구역을 번호 순서대로 이어 한 문서로 다룬다
+(Sections). 한글 찾기도 구역을 건너 문서 전체를 훑으므로 앵커 유일성도 문서 전체로 센다.
+
+한글 메모는 구역 XML 안에서 <hp:fieldBegin type="MEMO"> ... </hp:fieldBegin>
 로 표현되고, 메모 본문은 그 안의 <hp:subList> 아래 문단들에 들어간다.
 메모 위치는 fieldBegin이 들어 있는 run 바로 다음의 <hp:t> 텍스트(=앵커 문구)로
 식별할 수 있다.
@@ -49,25 +53,54 @@ def localname(e):
     return etree.QName(e).localname
 
 
+# ── 구역(section) ─────────────────────────────────────────────────────────
+_SECTION = re.compile(r"Contents/section(\d+)\.xml")
+
+
+def section_names(z):
+    """압축 안의 구역 XML 이름을 문서 순서(번호 순)로."""
+    return sorted((n for n in z.namelist() if _SECTION.fullmatch(n)),
+                  key=lambda n: int(_SECTION.fullmatch(n).group(1)))
+
+
+class Sections:
+    """여러 구역의 루트를 문서 순서대로 이어 한 루트처럼 쓴다.
+
+    이 모듈의 함수들이 루트에 쓰는 iter()·findall()만 흉내 낸다. 구역이 하나면
+    예전처럼 section0.xml 하나를 다루는 것과 결과가 같다.
+    """
+
+    def __init__(self, names, roots):
+        self.names = list(names)
+        self.roots = list(roots)
+
+    def iter(self, *tags):
+        for r in self.roots:
+            yield from r.iter(*tags)
+
+    def findall(self, path):
+        return [e for r in self.roots for e in r.findall(path)]
+
+
+def read_sections(path):
+    with zipfile.ZipFile(path) as z:
+        names = section_names(z)
+        return Sections(names, [etree.fromstring(z.read(n)) for n in names])
+
+
 def check_review_scope(path, for_insert=False):
     """현재 삽입 엔진이 지원하는 범위를 확인한다. 조용한 부분 처리를 막는다."""
     with zipfile.ZipFile(path) as z:
-        sections = [n for n in z.namelist()
-                    if re.fullmatch(r"Contents/section\d+\.xml", n)]
-        if sections != ["Contents/section0.xml"]:
-            raise ValueError("현재 엔진은 section0.xml 단일 구역만 지원합니다. "
-                             "여러 구역 문서를 전체 검토한 것으로 처리할 수 없습니다.")
-        if for_insert:
-            root = etree.fromstring(z.read(sections[0]))
-            if iter_memos(root):
-                raise ValueError("기존 메모가 있는 문서의 추가 삽입은 지원하지 않습니다. "
-                                 "기존 메모를 보존하고, 메모가 없는 원본에서 다시 실행하세요.")
+        if not section_names(z):
+            raise ValueError("본문 구역(Contents/section*.xml)이 없는 HWPX입니다.")
+    if for_insert and iter_memos(read_sections(path)):
+        raise ValueError("기존 메모가 있는 문서의 추가 삽입은 지원하지 않습니다. "
+                         "기존 메모를 보존하고, 메모가 없는 원본에서 다시 실행하세요.")
 
 
 def body_text(path):
     """메모 내용만 제외한 본문 문자열. 같은 글자 수의 내용 변경도 검출한다."""
-    with zipfile.ZipFile(path) as z:
-        root = etree.fromstring(z.read("Contents/section0.xml"))
+    root = read_sections(path)
     for field in iter_memos(root):
         field.getparent().remove(field)
     return "".join(t_text(t) for t in root.iter(P + "t"))
@@ -85,8 +118,7 @@ def paragraph_texts(path):
     이런 제어문자와 표·그림 같은 개체 자리는 NUL 문자로 끊어 둔다.
     full_text()로 세면 두 문단에 걸친 문구도 '유일'로 통과해 삽입 단계에서 실패한다.
     """
-    with zipfile.ZipFile(path) as z:
-        root = etree.fromstring(z.read("Contents/section0.xml"))
+    root = read_sections(path)
     out = []
     for p in root.iter(P + "p"):
         s = []
@@ -101,6 +133,56 @@ def paragraph_texts(path):
                     s.append("\x00")
         out.append("".join(s))
     return out
+
+
+def reading_order(path):
+    """paragraph_texts()의 (문단 번호, 글자 위치)를 실제 읽는 순서의 정렬 키로 바꾸는 함수를 돌려준다.
+
+    XML 순서(문단 → 그 안의 표 셀)는 읽는 순서와 다르다. 한 문단에 [표, '□ 제목']처럼
+    표가 글자보다 앞에 있으면 화면에서는 표 셀이 먼저다. 메모를 이 순서로 만들어야
+    한글이 매기는 메모 번호가 문서 순서와 맞는다(memo_pairing의 numbers_in_order).
+    """
+    root = read_sections(path)
+    index = {p: i for i, p in enumerate(root.iter(P + "p"))}
+    pieces = {}            # 문단 번호 -> [(그 문단 글자 위치, 읽는 순번)]
+    seq = [0]
+
+    def owner(el):
+        a = el.getparent()
+        while a is not None and a.tag != P + "p":
+            a = a.getparent()
+        return a
+
+    def walk(p):
+        i = index[p]
+        pieces.setdefault(i, []).append((0, seq[0]))
+        seq[0] += 1
+        off = 0          # paragraph_texts()와 같은 규칙으로 글자 위치를 센다
+        for run in p.findall(P + "run"):
+            for ch in run:
+                if ch.tag == P + "t":
+                    off += len(ch.text or "")
+                    for sub in ch:
+                        off += 1 + len(sub.tail or "")
+                    continue
+                off += 1
+                inner = [q for q in ch.iter(P + "p") if owner(q) is p]
+                for q in inner:
+                    walk(q)
+                if inner:   # 표·글상자 뒤에 이어지는 이 문단의 글자는 그 안쪽보다 뒤다
+                    pieces[i].append((off, seq[0]))
+                    seq[0] += 1
+
+    for p in root.findall(P + "p"):
+        walk(p)
+
+    def key(i, k):
+        best = None
+        for off, s in pieces.get(i, ()):
+            if off <= k:
+                best = s
+        return (best if best is not None else seq[0] + i, k)
+    return key
 
 
 def count_in_paragraphs(paras, anchor):
@@ -180,11 +262,13 @@ def build_linesegarray(text):
 
 # ── 압축 파일 입출력 ────────────────────────────────────────────────────────
 def rewrite_hwpx(src, dst, mutate):
-    """section0.xml을 mutate(root)로 고친 뒤 다시 묶는다."""
+    """모든 구역을 mutate(root)로 고친 뒤 다시 묶는다. root는 구역을 이은 Sections."""
     tmp = dst + ".tmp"
     zin = zipfile.ZipFile(src)
-    root = etree.fromstring(zin.read("Contents/section0.xml"))
+    names = section_names(zin)
+    root = Sections(names, [etree.fromstring(zin.read(n)) for n in names])
     mutate(root)
+    by_name = dict(zip(names, root.roots))
 
     zout = zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED)
     # mimetype은 첫 항목 + 무압축이어야 한글이 안정적으로 인식
@@ -193,8 +277,8 @@ def rewrite_hwpx(src, dst, mutate):
     for name in zin.namelist():
         if name == "mimetype":
             continue
-        if name == "Contents/section0.xml":
-            data = etree.tostring(root, xml_declaration=True,
+        if name in by_name:
+            data = etree.tostring(by_name[name], xml_declaration=True,
                                   encoding="UTF-8", standalone=True)
             data = data.replace(b"?>\n<", b"?><")
             zout.writestr(name, data)
@@ -343,8 +427,9 @@ def document_stats(path):
     메모가 붙으면 문단 수·글자 수가 늘어나는 것이 정상이므로,
     메모 영역(subList)을 제외한 '본문' 기준 수치도 함께 돌려준다.
     """
-    z = zipfile.ZipFile(path)
-    sec = etree.fromstring(z.read("Contents/section0.xml"))
+    with zipfile.ZipFile(path) as z:
+        n_files = len(z.namelist())
+    sec = read_sections(path)
     # 제어문자 뒤 글자(tail)도 센다. 한글이 메모를 넣으며 다시 저장하면 tail이던 글자가
     # 새 <hp:t>의 text로 옮겨지므로, t.text만 세면 본문이 같아도 글자 수가 달라진다.
     text = "".join(t_text(t) for t in sec.iter(P + "t"))
@@ -366,21 +451,21 @@ def document_stats(path):
         # 메모를 뺀 순수 본문 — 이 값이 변하면 본문이 훼손된 것
         "body_paragraphs": len(list(sec.iter(P + "p"))) - memo_paras,
         "body_chars": len(text) - memo_chars,
-        "files": len(z.namelist()),
+        "files": n_files,
+        "sections": len(sec.roots),
     }
 
 
 def full_text(path):
-    z = zipfile.ZipFile(path)
-    sec = etree.fromstring(z.read("Contents/section0.xml"))
+    sec = read_sections(path)
     return "".join(t.text or "" for t in sec.iter(P + "t"))
 
 
 def build_paragraph_model(path):
     """LLM이 읽을 문단 모델(스타일 이름·캡션 포함)."""
-    z = zipfile.ZipFile(path)
-    hdr = etree.fromstring(z.read("Contents/header.xml"))
-    sec = etree.fromstring(z.read("Contents/section0.xml"))
+    with zipfile.ZipFile(path) as z:
+        hdr = etree.fromstring(z.read("Contents/header.xml"))
+    sec = read_sections(path)
     styles = {s.get("id"): s.get("name") for s in hdr.iter(H + "style")}
 
     out = []
@@ -492,8 +577,7 @@ def dump_with_tables(path):
 
     model.txt에는 표 셀 내용이 빠지므로 수치 검토는 이 덤프로 한다.
     """
-    with zipfile.ZipFile(path) as z:
-        root = etree.fromstring(z.read("Contents/section0.xml"))
+    root = read_sections(path)
     lines = []
 
     def walk(container, depth):
