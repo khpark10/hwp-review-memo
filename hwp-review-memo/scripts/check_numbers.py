@@ -254,6 +254,213 @@ def check_finance(lines):
     return out
 
 
+# ── 일반 표 합계(계·소계 행 ↔ 아래 행 합, 계 열 ↔ 오른쪽 열 합) ─────────────
+TOT_RANK = {"총계": 0, "합계": 0, "계": 1, "소계": 2}
+SKIP_HDR = ("률", "율", "%", "비고", "비율", "대수", "단가", "면적", "길이", "증감", "인원", "단위")
+
+
+def vnum(c):
+    """셀 첫 줄의 수(△는 음수). '921 ⏎ (445)'는 921, 글자면 None, '-'는 0."""
+    s = (c or "").split("⏎")[0].strip().replace("⍽", "").replace(",", "")
+    s = re.sub(r"\s+", "", s).rstrip("%")
+    if s in ("-", "−"):
+        return 0.0
+    neg = s.startswith("△")
+    s = s.lstrip("△")
+    if not re.fullmatch(r"-?\d+(?:\.\d+)?", s):
+        return None
+    v = float(s)
+    return -v if neg else v
+
+
+def _decimals(cells):
+    d = 0
+    for c in cells:
+        m = re.match(r"\s*[△-]?[\d,]+\.(\d+)", (c or "").split("⏎")[0])
+        if m:
+            d = max(d, len(m.group(1)))
+    return d
+
+
+def _off(diff, n, dec):
+    """반올림으로 설명되지 않는 차이인가. 정수는 1 이상, 소수는 항목 수만큼의 반올림 오차를 넘을 때."""
+    if dec == 0:
+        return abs(diff) >= 1
+    return abs(diff) > 0.5 * 10 ** -dec * max(n, 1) + 1e-9
+
+
+def _row_rank(cells):
+    """계·소계 행이면 (순위, 라벨 칸). 총계·합계 0, 계 1, 소계 2."""
+    for k in (0, 1):
+        if k < len(cells) and norm(cells[k]) in TOT_RANK:
+            if k == 1 and vnum(cells[0]) is not None:
+                return None, None
+            return TOT_RANK[norm(cells[k])], k
+    return None, None
+
+
+def _blank(cells):
+    """빈 구분 줄(한 칸이 가로로 합쳐진 빈 행 포함)."""
+    return all(x.strip() in ("", "←", "↑") for x in cells)
+
+
+def _has_num(cells, start=0):
+    return any(vnum(x) is not None for x in cells[start:])
+
+
+def _level(cells):
+    """표 안 계층 수준(작을수록 위). 계·소계 행, 그리고 '대분류 | ← | 숫자'처럼
+    라벨이 두 칸에 걸친 묶음 행에 수준을 준다. 그 밖의 세부 행은 None."""
+    r, k = _row_rank(cells)
+    if r is not None:
+        # '기초생활보장 | 계', '도시공사 | 소계', '↑ | 소계'처럼 둘째 칸 라벨은 묶음 안이므로 한 단계 아래
+        if k == 1:
+            return r + 1
+        return r
+    if (len(cells) > 2 and cells[1] == "←" and cells[0] not in ("", "↑", "←")
+            and vnum(cells[0]) is None and _has_num(cells, 2)):
+        return 2
+    return None
+
+
+def _collapse(vals):
+    """라벨 없는 계층 정리: 바로 아래 연속한 2개 이상 행의 합과 같은 행이 있으면
+    그 아래 행들을 하위로 보고 뺀다(안쪽부터 반복). 남은 행 값 목록을 돌려준다."""
+    alive = [v is not None for v in vals]
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(vals) - 1, -1, -1):
+            if not alive[i] or vals[i] is None:
+                continue
+            s, kids = 0.0, []
+            for j in range(i + 1, len(vals)):
+                if not alive[j] or vals[j] is None:
+                    continue
+                s += vals[j]
+                kids.append(j)
+                if len(kids) >= 2 and abs(s - vals[i]) < 0.5:
+                    for kk in kids:
+                        alive[kk] = False
+                    changed = True
+                    break
+                if s > abs(vals[i]) + 0.5 and vals[i] >= 0:
+                    break
+    return [v for v, a in zip(vals, alive) if a and v is not None]
+
+
+def _is_label(h):
+    """가로 점검 머리글로 쓸 수 있는 칸: 글자이거나 연도(2024 등)."""
+    v = vnum(h)
+    return v is None or (v == int(v) and 1990 <= v <= 2100)
+
+
+def check_table_sums(lines):
+    out = []
+    for before, rows in table_blocks(lines):
+        if len(rows) < 3:
+            continue
+        hdr_text = {}
+        first_tot = next((i for i, (_, c) in enumerate(rows)
+                          if _row_rank(c)[0] is not None and _has_num(c)), None)
+        for _, cells in rows[:first_tot or 0]:
+            for j, c in enumerate(cells):
+                hdr_text[j] = hdr_text.get(j, "") + norm(c)
+        # 1) 세로: 계·소계 행 = 바로 아래 하위 행들의 합
+        for i, (no, cells) in enumerate(rows):
+            rank, lk = _row_rank(cells)
+            if rank is None or not _has_num(cells, lk + 1):
+                continue
+            lev = _level(cells)
+            # '의존 | 소계'처럼 앞 칸에 묶음 이름이 있으면, 그 칸이 '↑'인 행까지만 묶음이다
+            grouped = lk == 1 and cells[0] not in ("", "↑", "←")
+            body = []
+            for no2, c2 in rows[i + 1:]:
+                if _blank(c2):
+                    break                      # 빈 줄 아래는 다른 내용(공원수·면적 등)
+                if grouped and c2 and c2[0] != "↑":
+                    break
+                l2 = _level(c2)
+                if l2 is not None and l2 <= lev:
+                    break
+                body.append((l2, c2))
+            direct, seen = [], []
+            for l2, c2 in body:
+                if l2 is None:
+                    if not seen:
+                        direct.append(c2)
+                elif not any(s < l2 for s in seen):
+                    direct.append(c2)
+                    seen.append(l2)
+                else:
+                    seen.append(l2)
+            if len(direct) < 2:
+                continue
+            labeled = any(_level(c) is not None for c in direct)
+            for j in range(lk + 1, len(cells)):
+                t = vnum(cells[j])
+                if t is None or any(w in hdr_text.get(j, "") for w in ("률", "율", "단가", "비고")):
+                    continue
+                col = [c[j] if j < len(c) else "" for c in direct]
+                vals = [vnum(x) for x in col]
+                nums = [v for v in vals if v is not None]
+                if len(nums) < 2:
+                    continue
+                s = sum(nums)
+                dec = _decimals([cells[j]] + col)
+                if not _off(t - s, len(nums), dec):
+                    continue
+                # 구조를 달리 읽어도 맞으면 넘긴다: ①계·소계 행을 뺀 모든 행의 합,
+                # ②라벨 없는 계층(대분류 = 바로 아래 세부 합)을 접은 합
+                flat = [vnum(c[j]) if j < len(c) else None
+                        for l2, c in body if _row_rank(c)[0] is None]
+                alts = [flat, _collapse(flat)]
+                if not labeled:
+                    alts.append(_collapse(vals))
+                if any(len([v for v in a if v is not None]) >= 2
+                       and not _off(t - sum(v for v in a if v is not None), len(a), dec) for a in alts):
+                    continue
+                if t and round(s / t) >= 2 and abs(s / t - round(s / t)) < 0.01:
+                    continue       # 대분류·중분류·세부가 모두 더해진 것
+                out.append((no, f"'{cells[lk]}' 행 {j + 1}열: 적힌 값 {t:,.{dec}f} / 아래 {len(nums)}행 합 {s:,.{dec}f} (차 {t - s:,.{dec}f})"))
+        # 2) 가로: 머리글의 '계' 열 = 오른쪽에 이어진 항목 열의 합
+        for i, (no, cells) in enumerate(rows):
+            for j, c in enumerate(cells):
+                if norm(c) not in ("계", "합계"):
+                    continue
+                group = []
+                for k in range(j + 1, len(cells)):
+                    h = cells[k]
+                    if h == "←" and group:
+                        group.append(k)        # 위 머리글이 가로로 합쳐진 칸(아래 행에 세부 열)
+                        continue
+                    if h in ("", "↑", "←") or not _is_label(h) or any(w in norm(h) for w in SKIP_HDR):
+                        break
+                    group.append(k)
+                if len(group) < 2:
+                    continue
+                for r2, (no2, c2) in enumerate(rows[i + 1:], i + 1):
+                    if j < len(c2) and norm(c2[j]) in ("계", "합계"):
+                        break                  # 다음 머리글
+                    if _blank(c2):
+                        break
+                    if max(group) >= len(c2):
+                        continue
+                    nxt = rows[r2 + 1][1] if r2 + 1 < len(rows) else []
+                    if any(k < len(nxt) and nxt[k] == "↑" for k in [j] + group):
+                        continue               # 세로로 합쳐진 칸(두 행 몫)이 섞인 행
+                    t = vnum(c2[j])
+                    raw = [c2[k] for k in group if c2[k] != "←"]
+                    parts = [vnum(x) for x in raw]
+                    if t is None or len(parts) < 2 or any(p is None for p in parts):
+                        continue
+                    dec = _decimals([c2[j]] + raw)
+                    if _off(t - sum(parts), len(parts), dec):
+                        out.append((no2, f"'{c}' 열 {j + 1}열: 적힌 값 {t:,.{dec}f} / 오른쪽 {len(parts)}열 합 {sum(parts):,.{dec}f} (차 {t - sum(parts):,.{dec}f})"))
+                break
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description="숫자 오류 후보 점검")
     ap.add_argument("source", help="문서(.hwp/.hwpx) 또는 full.txt")
@@ -284,6 +491,9 @@ def main():
         print(f"  {no:4d}행  {msg}")
     print("\n## 재원계획표")
     for no, msg in check_finance(lines) or [(0, "(재원계획표 없음)")]:
+        print(f"  {no:4d}행  {msg}")
+    print("\n## 일반 표 합계 (계·소계 행 ↔ 아래 행 합, '계' 열 ↔ 오른쪽 열 합 — 칸 안의 표 포함)")
+    for no, msg in check_table_sums(lines) or [(0, "(후보 없음)")]:
         print(f"  {no:4d}행  {msg}")
     print("\n※ 후보 목록이다. 올림·반올림 관례와 원문을 확인한 뒤 근거가 분명한 것만 메모로 쓴다.")
     return 0
