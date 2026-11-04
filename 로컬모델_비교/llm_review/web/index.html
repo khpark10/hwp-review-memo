@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HWP 검토 대시보드</title>
+<style>
+:root {
+  --bg: #f4f5f7; --panel: #ffffff; --panel2: #f8f9fb; --text: #1d2330; --muted: #667085; --line: #e4e7ec;
+  --accent: #2f6fed; --accent-soft: #e8efff; --ok: #12a150; --ok-soft: #e3f6ea; --warn: #c27c0e; --warn-soft: #fdf3e1;
+  --bad: #d23c3c; --bad-soft: #fde8e8; --run: #2f6fed; --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08); --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1218; --panel: #171b23; --panel2: #1d222c; --text: #e6e8ee; --muted: #98a1b3; --line: #2a303c;
+    --accent: #6b9bff; --accent-soft: #1e2a44; --ok: #3ccf7a; --ok-soft: #173326; --warn: #f0b04a; --warn-soft: #3a2c13;
+    --bad: #ff7a7a; --bad-soft: #3d1c1c; --run: #6b9bff; --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.5 "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 17px; margin: 0; font-weight: 700; letter-spacing: -.01em; }
+header .sub { color: var(--muted); font-size: 13px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px;
+  background: var(--panel2); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.chip .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.chip.running { color: var(--run); background: var(--accent-soft); border-color: transparent; }
+.chip.running .dot { animation: pulse 1.2s infinite; }
+.chip.done { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+.chip.stopped, .chip.stopping { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.chip.failed { color: var(--bad); background: var(--bad-soft); border-color: transparent; }
+@keyframes pulse { 50% { opacity: .3; } }
+.spacer { flex: 1; }
+main { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; padding: 16px 20px 40px; max-width: 1500px; margin: 0 auto; }
+@media (max-width: 980px) { main { grid-template-columns: 1fr; padding: 12px 16px 32px; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; min-width: 0; }
+.card h2 { font-size: 14px; margin: 0 0 12px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.card h2 .note { font-weight: 400; color: var(--muted); font-size: 12px; }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+.row { display: flex; gap: 6px; }
+input[type=text], input[type=password], select { width: 100%; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel2); color: var(--text); font: inherit; }
+input[type=text]:focus, input[type=password]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.check { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: var(--text); font-size: 13px; }
+button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text);
+  padding: 8px 12px; cursor: pointer; white-space: nowrap; }
+button:hover { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 700; }
+button.danger { background: var(--bad); color: #fff; border-color: transparent; font-weight: 700; }
+.actions { display: flex; gap: 8px; margin-top: 16px; }
+.actions button { flex: 1; padding: 10px; }
+details { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 6px; }
+summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+.paths { margin-top: 12px; font-size: 12px; color: var(--muted); word-break: break-all; }
+.paths b { color: var(--text); font-weight: 600; }
+/* 진행 */
+.prog-top { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.pct { font-size: 44px; font-weight: 800; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.pct small { font-size: 20px; font-weight: 700; color: var(--muted); }
+.prog-meta { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+.prog-meta b { color: var(--text); font-variant-numeric: tabular-nums; }
+.bar { position: relative; height: 12px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); overflow: hidden; margin: 14px 0 6px; }
+.bar > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), #5aa0ff); transition: width .6s ease; }
+.bar.done > div { background: var(--ok); }
+.bar.stopped > div, .bar.failed > div { background: var(--warn); }
+.now { font-size: 13px; color: var(--muted); min-height: 20px; word-break: break-all; }
+.now b { color: var(--text); }
+.steps { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 14px; }
+@media (max-width: 640px) { .steps { grid-template-columns: repeat(4, 1fr); } }
+.step { padding: 8px 6px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line); text-align: center; font-size: 12px; color: var(--muted); }
+.step .n { display: block; font-size: 11px; opacity: .8; }
+.step.done { color: var(--ok); border-color: transparent; background: var(--ok-soft); }
+.step.cur { color: #fff; background: var(--accent); border-color: transparent; font-weight: 700; }
+.step.cur .n { color: #fff; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+@media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); min-width: 0; }
+.tile .k { color: var(--muted); font-size: 12px; }
+.tile .v { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.tile .s { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 사업 지도 */
+.legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); flex-wrap: wrap; margin-left: auto; font-weight: 400; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.bmap { display: grid; grid-template-columns: repeat(auto-fill, minmax(26px, 1fr)); gap: 4px; }
+.cell { aspect-ratio: 1; border-radius: 5px; background: var(--panel2); border: 1px solid var(--line); font-size: 9px; color: var(--muted);
+  display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; cursor: default; position: relative; }
+.cell.run { background: var(--accent); color: #fff; border-color: transparent; animation: pulse 1.2s infinite; }
+.cell.done { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.cell.done.f1 { background: color-mix(in srgb, var(--ok) 35%, var(--panel)); color: var(--text); }
+.cell.done.f2 { background: color-mix(in srgb, var(--warn) 45%, var(--panel)); color: var(--text); }
+.cell.done.f3 { background: color-mix(in srgb, var(--bad) 55%, var(--panel)); color: #fff; }
+.empty { color: var(--muted); font-size: 13px; padding: 10px 0; }
+.bmap .empty { grid-column: 1 / -1; }
+/* 탭 */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: -4px -4px 12px; padding: 0 4px; overflow-x: auto; }
+.tab { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; color: var(--muted); }
+.tab.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 700; }
+.tab .cnt { font-size: 11px; background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; margin-left: 4px; }
+.panel { display: none; }
+.panel.on { display: block; }
+.feed { max-height: 460px; overflow: auto; }
+.f { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.f:last-child { border-bottom: 0; }
+.badge { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); text-align: center; height: fit-content; }
+.badge.수치 { color: var(--bad); background: var(--bad-soft); border-color: transparent; }
+.badge.불일치, .badge.오류 { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.badge.문장, .badge.일관성 { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.f .src { color: var(--muted); font-size: 11px; }
+.log { background: #0d1117; color: #c9d1d9; font: 12px/1.55 var(--mono); border-radius: 8px; padding: 10px 12px; height: 460px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.log .ev { color: #7ee2a8; } .log .err { color: #ff8a8a; } .log .cmd { color: #9ab8ff; } .log .t { color: #6b7280; }
+.logbar { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+.tablewrap { max-height: 460px; overflow: auto; }
+.num { font-variant-numeric: tabular-nums; text-align: right; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.toolbar select, .toolbar input { width: auto; }
+/* 찾아보기 */
+dialog { border: 1px solid var(--line); border-radius: var(--radius); padding: 0; width: min(720px, 94vw); background: var(--panel); color: var(--text); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+.dlg-h { padding: 14px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+.dlg-b { padding: 8px 16px; max-height: 55vh; overflow: auto; }
+.dlg-f { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.ent { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.ent:hover { background: var(--panel2); }
+.ent .ic { width: 20px; text-align: center; }
+.ent .sz { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.drives { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 16px 0; }
+.toast { position: fixed; right: 20px; bottom: 20px; background: var(--bad); color: #fff; padding: 10px 14px; border-radius: 8px; box-shadow: var(--shadow); display: none; max-width: 420px; z-index: 20; }
+</style>
+</head>
+<body>
+<header>
+  <h1>HWP 검토 대시보드</h1>
+  <span class="sub">결정론적 처리 + 로컬 LLM 판단</span>
+  <span class="spacer"></span>
+  <span class="chip" id="chipModel">모델 —</span>
+  <span class="chip" id="chipStatus"><span class="dot"></span><span id="statusText">대기</span></span>
+</header>
+
+<main>
+  <!-- 설정 -->
+  <section class="card" id="settings">
+    <h2>설정</h2>
+    <label for="source">대상 (파일 또는 폴더)</label>
+    <div class="row">
+      <input type="text" id="source" placeholder="C:\...\특조92개_우선순위.hwpx">
+      <button id="btnBrowse" title="파일·폴더 찾아보기">찾아보기</button>
+    </div>
+    <label for="only">번호만 검토 (폴더일 때, 예: 07 13 31)</label>
+    <input type="text" id="only" placeholder="비우면 폴더 안 전체">
+
+    <label for="model">모델</label>
+    <div class="row">
+      <select id="model"></select>
+      <button id="btnModels" title="모델 목록 새로고침">↻</button>
+    </div>
+    <label for="think">생각(effort) — 높을수록 꼼꼼하지만 느려짐</label>
+    <select id="think">
+      <option value="off">끄기 (가장 빠름)</option>
+      <option value="on">켜기 — 모델 기본 단계</option>
+      <option value="minimal">minimal</option>
+      <option value="low">low</option>
+      <option value="medium">medium</option>
+      <option value="high">high</option>
+      <option value="xhigh">xhigh</option>
+      <option value="max">max</option>
+    </select>
+    <div class="hint">받는 단계는 모델마다 다릅니다(예: qwen3.8은 low·medium·xhigh만). 안 받는 단계면 서버가 허용 값을 알려 주며 실패합니다.</div>
+    <label for="run">다시 실행할 때</label>
+    <select id="run">
+      <option value="new">새로 실행 — 이전 결과는 두고 새 번호 폴더(_2, _3…)에 LLM에 새로 묻기</option>
+      <option value="resume">이어서 실행 — 가장 최근 폴더의 저장된 답 재사용(결과 덮어씀)</option>
+    </select>
+    <label for="server">LLM 서버 주소 (Ollama 예: http://host:11434 · vLLM/SGLang 예: http://host:8000/v1)</label>
+    <input type="text" id="server">
+    <label for="backend">서버 종류</label>
+    <select id="backend">
+      <option value="auto">자동 감지</option>
+      <option value="ollama">Ollama</option>
+      <option value="openai">OpenAI 호환 (vLLM · SGLang)</option>
+    </select>
+    <label for="api_key">API 키 (서버를 --api-key로 띄웠을 때만)</label>
+    <input type="password" id="api_key" autocomplete="off">
+    <div class="hint" id="serverInfo"></div>
+
+    <details>
+      <summary>고급 설정</summary>
+      <label for="out">결과 폴더 (비우면 자동)</label>
+      <input type="text" id="out">
+      <label for="work">작업 폴더 (비우면 자동)</label>
+      <input type="text" id="work">
+      <label for="list">신청 목록 txt/csv (비우면 대상 폴더의 *목록*.txt)</label>
+      <div class="row"><input type="text" id="list"><button id="btnList">찾아보기</button></div>
+      <label class="check"><input type="checkbox" id="no_apply"> 메모 삽입 안 함 (판단 결과 memos.json까지만)</label>
+      <label class="check"><input type="checkbox" id="keep_medium"> LLM의 '보통' 확신 지적도 메모로</label>
+    </details>
+
+    <div class="actions">
+      <button class="primary" id="btnStart">▶ 시작</button>
+      <button class="danger" id="btnStop" disabled>■ 중단</button>
+    </div>
+    <div class="hint">중단한 뒤 다시 시작하면 이미 받은 LLM 답은 다시 묻지 않고 이어서 합니다. 메모 삽입 단계에서 중단하면 한글 창이 남을 수 있습니다.</div>
+    <div class="paths">
+      결과: <b id="pOut">—</b><br>작업: <b id="pWork">—</b>
+      <div class="row" style="margin-top:8px"><button id="btnOpenOut">결과 폴더 열기</button><button id="btnOpenWork">작업 폴더 열기</button></div>
+    </div>
+  </section>
+
+  <section class="col">
+    <!-- 진행 -->
+    <div class="card">
+      <div class="prog-top">
+        <div class="pct" id="pct">0<small>%</small></div>
+        <div class="prog-meta">
+          <span>경과 <b id="elapsed">0:00</b></span>
+          <span>남은 예상 <b id="eta">—</b></span>
+          <span>문서 <b id="fileNo">0/0</b></span>
+        </div>
+      </div>
+      <div class="bar" id="bar"><div></div></div>
+      <div class="now" id="now">시작을 누르면 진행 상황이 여기에 나타납니다.</div>
+      <div class="steps" id="steps"></div>
+    </div>
+
+    <div class="tiles">
+      <div class="tile"><div class="k">지적(누적)</div><div class="v" id="tFind">0</div><div class="s" id="tFindS">—</div></div>
+      <div class="tile"><div class="k">메모(정리 후)</div><div class="v" id="tMemo">0</div><div class="s" id="tMemoS">—</div></div>
+      <div class="tile"><div class="k">LLM 호출</div><div class="v" id="tLlm">0</div><div class="s" id="tLlmS">—</div></div>
+      <div class="tile"><div class="k">평균 응답</div><div class="v" id="tAvg">—</div><div class="s" id="tAvgS">—</div></div>
+    </div>
+
+    <!-- 사업별 지도 -->
+    <div class="card">
+      <h2>사업별 진행 <span class="note" id="bmapNote"></span>
+        <span class="legend"><span><i style="background:var(--panel2);border:1px solid var(--line)"></i>대기</span>
+          <span><i style="background:var(--accent)"></i>검토 중</span>
+          <span><i style="background:var(--ok-soft)"></i>지적 0</span>
+          <span><i style="background:color-mix(in srgb,var(--ok) 35%,var(--panel))"></i>1–2</span>
+          <span><i style="background:color-mix(in srgb,var(--warn) 45%,var(--panel))"></i>3–4</span>
+          <span><i style="background:color-mix(in srgb,var(--bad) 55%,var(--panel))"></i>5+</span></span>
+      </h2>
+      <div class="bmap" id="bmap"><div class="empty">아직 문서를 나누지 않았습니다.</div></div>
+    </div>
+
+    <!-- 탭 -->
+    <div class="card">
+      <div class="tabs">
+        <button class="tab on" data-p="pFeed">실시간 지적<span class="cnt" id="cFeed">0</span></button>
+        <button class="tab" data-p="pLog">동작 로그<span class="cnt" id="cLog">0</span></button>
+        <button class="tab" data-p="pLlm">LLM 호출</button>
+        <button class="tab" data-p="pFiles">문서<span class="cnt" id="cFiles">0</span></button>
+        <button class="tab" data-p="pRes">결과</button>
+      </div>
+      <div class="panel on" id="pFeed"><div class="feed" id="feed"><div class="empty">지적이 나오면 여기에 바로 보입니다.</div></div></div>
+      <div class="panel" id="pLog">
+        <div class="logbar"><label class="check" style="margin:0"><input type="checkbox" id="autoscroll" checked> 자동 스크롤</label>
+          <label class="check" style="margin:0"><input type="checkbox" id="onlyEv"> 단계 이벤트만</label>
+          <span class="spacer"></span><button id="btnClearLog">화면 지우기</button></div>
+        <div class="log" id="log"></div>
+      </div>
+      <div class="panel" id="pLlm"><div class="tablewrap"><table><thead><tr><th>시각</th><th>판단</th><th class="num">초</th><th class="num">입력 토큰</th><th class="num">출력 토큰</th><th class="num">생각 토큰</th><th>비고</th></tr></thead><tbody id="llmRows"></tbody></table></div></div>
+      <div class="panel" id="pFiles"><div class="tablewrap"><table><thead><tr><th>#</th><th>문서</th><th>상태</th><th class="num">메모</th><th>결과</th></tr></thead><tbody id="fileRows"></tbody></table></div></div>
+      <div class="panel" id="pRes">
+        <div class="toolbar"><select id="resFile"></select><select id="resType"><option value="">전체 유형</option></select>
+          <input type="text" id="resQ" placeholder="내용 검색"><span class="spacer"></span><button id="btnRes">새로고침</button></div>
+        <div class="tablewrap"><table><thead><tr><th>유형</th><th>출처</th><th>메모 위치</th><th>내용</th></tr></thead><tbody id="resRows"></tbody></table></div>
+        <div class="hint" id="resFilesInfo"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <div class="dlg-h"><button id="dUp" title="위 폴더">↑</button><input type="text" id="dPath"><button id="dGo">이동</button></div>
+  <div class="drives" id="dDrives"></div>
+  <div class="dlg-b" id="dList"></div>
+  <div class="dlg-f"><span class="hint" id="dHint" style="margin-right:auto"></span><button id="dCancel">취소</button><button class="primary" id="dPickDir">이 폴더 선택</button></div>
+</dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const STATUS = {idle:"대기", running:"실행 중", stopping:"중단 중", stopped:"중단됨", done:"완료", failed:"실패"};
+const FIELDS = ["source","only","model","think","run","server","backend","api_key","out","work","list"];
+const CHECKS = ["no_apply","keep_medium"];
+let seq = 0, lastState = null, logCount = 0;
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 6000); }
+function hms(sec) { if (sec == null) return "—"; sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec/3600), m = Math.floor(sec%3600/60), s = sec%60;
+  return h ? `${h}시간 ${m}분` : (m ? `${m}분 ${String(s).padStart(2,"0")}초` : `${s}초`); }
+async function api(path, body) {
+  const r = await fetch(path, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j;
+}
+
+// ── 설정 ───────────────────────────────────────────────────────────────
+function formCfg() { const c = {}; FIELDS.forEach(k => c[k] = $(k).value.trim()); CHECKS.forEach(k => c[k] = $(k).checked); return c; }
+async function loadSettings() {
+  const s = await api("/api/settings");
+  FIELDS.forEach(k => { if (k !== "model") $(k).value = s[k] || ""; });
+  if (!$("backend").value) $("backend").value = "auto";
+  if (!$("think").value) $("think").value = "off";
+  if (!$("run").value) $("run").value = "new";
+  CHECKS.forEach(k => $(k).checked = !!s[k]);
+  $("pOut").textContent = s._out; $("pWork").textContent = s._work;
+  await loadModels(s.model);
+}
+async function loadModels(want) {
+  const cur = want || $("model").value;
+  const sel = $("model");
+  if (!sel.options.length) sel.innerHTML = `<option value="${esc(cur || "")}">${esc(cur || "")} (목록 불러오는 중…)</option>`;
+  $("serverInfo").textContent = "서버에 모델 목록을 묻는 중…";
+  const m = await api("/api/models?" + new URLSearchParams({server:$("server").value, backend:$("backend").value,
+                                                          api_key:$("api_key").value}));
+  m.models = m.models.filter(x => !/embed/i.test(x.name));   // 임베딩 모델은 대화를 못 한다
+  sel.innerHTML = "";
+  const names = m.models.map(x => x.name); if (cur && !names.includes(cur)) names.unshift(cur);
+  names.forEach(n => { const info = m.models.find(x => x.name === n); const o = document.createElement("option");
+    const extra = info ? [info.gb != null ? info.gb + "GB" : "", info.params].filter(Boolean).join(", ") : "";
+    o.value = n; o.textContent = extra ? `${n}  (${extra})` : n; sel.appendChild(o); });
+  sel.value = cur || names[0] || "";
+  const KIND = {ollama:"Ollama", openai:"OpenAI 호환(vLLM·SGLang)"};
+  const kind = (KIND[m.backend] || m.backend) + (m.detected && !m.error ? " — 자동 감지" : "");
+  $("serverInfo").textContent = m.error ? "서버 연결 실패: " + m.error
+    : `${kind} · 모델 ${m.models.length}개 · 메모리에 올라감: ${m.loaded.map(x => `${x.name}(문맥 ${x.ctx ?? "?"})`).join(", ") || "없음"}`;
+  $("chipModel").textContent = chipText(sel.value, $("think").value);
+  refreshPaths();
+}
+async function refreshPaths() {
+  if (lastState && lastState.status === "running") return;
+  const c = formCfg(); const q = new URLSearchParams({source:c.source, only:c.only, model:c.model, think:c.think, run:c.run, out:c.out, work:c.work});
+  try { const d = await api("/api/defaults?" + q); $("pOut").textContent = d.out; $("pWork").textContent = d.work; } catch (e) {}
+}
+["source","only","out","work","run"].forEach(k => $(k).addEventListener("change", refreshPaths));
+const chipText = (m, t) => (m || "모델 —") + (t && t !== "off" ? ` · 생각 ${t}` : "");
+["model","think"].forEach(k => $(k).addEventListener("change", () => {
+  $("chipModel").textContent = chipText($("model").value, $("think").value); refreshPaths(); }));
+$("btnModels").onclick = () => loadModels().catch(e => toast(e.message));
+["server","backend","api_key"].forEach(k => $(k).addEventListener("change", () => loadModels().catch(e => toast(e.message))));
+
+$("btnStart").onclick = async () => {
+  try { await api("/api/start", formCfg()); seq = 0; $("log").innerHTML = ""; logCount = 0; poll(); }
+  catch (e) { toast(e.message); }
+};
+// 중단은 두 번 눌러야 한다(실수 방지). 첫 클릭 뒤 4초 안에 다시 누르면 중단.
+let stopArmed = null;
+$("btnStop").onclick = async () => {
+  const b = $("btnStop");
+  if (!stopArmed) {
+    b.textContent = "한 번 더 누르면 중단";
+    stopArmed = setTimeout(() => { stopArmed = null; b.textContent = "■ 중단"; }, 4000);
+    return;
+  }
+  clearTimeout(stopArmed); stopArmed = null; b.textContent = "■ 중단";
+  try { await api("/api/stop", {}); } catch (e) { toast(e.message); }
+};
+$("btnOpenOut").onclick = () => api("/api/open", {what:"out"}).catch(e => toast(e.message));
+$("btnOpenWork").onclick = () => api("/api/open", {what:"work"}).catch(e => toast(e.message));
+
+// ── 찾아보기 ───────────────────────────────────────────────────────────
+let dTarget = "source";
+async function dLoad(path) {
+  const d = await api("/api/browse?path=" + encodeURIComponent(path || ""));
+  $("dPath").value = d.path; $("dUp").dataset.p = d.parent;
+  $("dDrives").innerHTML = d.drives.map(x => `<button data-p="${esc(x)}">${esc(x)}</button>`).join("");
+  $("dDrives").querySelectorAll("button").forEach(b => b.onclick = () => dLoad(b.dataset.p));
+  const files = d.files.filter(f => dTarget === "list" ? /\.(txt|csv)$/i.test(f.name) : /\.hwpx?$/i.test(f.name));
+  $("dList").innerHTML = (d.error ? `<div class="empty">${esc(d.error)}</div>` : "") +
+    d.dirs.map(n => `<div class="ent" data-dir="${esc(n)}"><span class="ic">📁</span>${esc(n)}</div>`).join("") +
+    files.map(f => `<div class="ent" data-file="${esc(f.name)}"><span class="ic">📄</span>${esc(f.name)}<span class="sz">${(f.size/1048576).toFixed(1)}MB</span></div>`).join("") ||
+    `<div class="empty">비어 있습니다.</div>`;
+  const sep = d.path.endsWith("\\") || d.path.endsWith("/") ? "" : "\\";
+  $("dList").querySelectorAll("[data-dir]").forEach(e => e.onclick = () => dLoad(d.path + sep + e.dataset.dir));
+  $("dList").querySelectorAll("[data-file]").forEach(e => e.onclick = () => { $(dTarget).value = d.path + sep + e.dataset.file; $("dlg").close(); refreshPaths(); });
+  $("dHint").textContent = dTarget === "list" ? "txt/csv 파일을 고르세요" : "파일을 누르거나, 폴더 전체를 검토하려면 '이 폴더 선택'";
+  $("dPickDir").style.display = dTarget === "list" ? "none" : "";
+}
+function openBrowser(target) { dTarget = target; $("dlg").showModal(); dLoad($(target).value).catch(e => toast(e.message)); }
+$("btnBrowse").onclick = () => openBrowser("source");
+$("btnList").onclick = () => openBrowser("list");
+$("dUp").onclick = () => dLoad($("dUp").dataset.p);
+$("dGo").onclick = () => dLoad($("dPath").value);
+$("dPath").addEventListener("keydown", e => { if (e.key === "Enter") dLoad($("dPath").value); });
+$("dCancel").onclick = () => $("dlg").close();
+$("dPickDir").onclick = () => { $(dTarget).value = $("dPath").value; $("dlg").close(); refreshPaths(); };
+
+// ── 탭 ─────────────────────────────────────────────────────────────────
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === t.dataset.p));
+  if (t.dataset.p === "pRes") loadResults();
+});
+$("btnClearLog").onclick = () => { $("log").innerHTML = ""; };
+$("onlyEv").onchange = () => $("log").classList.toggle("onlyev", $("onlyEv").checked);
+
+// ── 그리기 ─────────────────────────────────────────────────────────────
+function render(s) {
+  // 중단한 직후에는 다시 시작하면 이어서 하도록 실행 방식을 바꿔 둔다
+  const justStopped = s.status === "stopped" && lastState && lastState.status !== "stopped";
+  lastState = s;
+  if (justStopped) { $("run").value = "resume"; refreshPaths(); }
+  const chip = $("chipStatus"); chip.className = "chip " + s.status; $("statusText").textContent = STATUS[s.status] || s.status;
+  const running = s.status === "running" || s.status === "stopping";
+  $("btnStart").disabled = running; $("btnStop").disabled = s.status !== "running";
+  [...FIELDS, ...CHECKS].forEach(k => $(k).disabled = running);
+  $("btnBrowse").disabled = $("btnList").disabled = running;
+  if (s.cfg && s.cfg.model) $("chipModel").textContent = chipText(s.cfg.model, s.cfg.think);
+  if (s.out) $("pOut").textContent = s.out; if (s.work) $("pWork").textContent = s.work;
+
+  const p = s.percent || 0;
+  $("pct").innerHTML = `${p.toFixed(p >= 100 ? 0 : 1)}<small>%</small>`;
+  const bar = $("bar"); bar.className = "bar " + s.status; bar.firstElementChild.style.width = p + "%";
+  $("elapsed").textContent = hms(s.elapsed);
+  $("eta").textContent = s.status === "running" ? (s.eta != null ? hms(s.eta) : "계산 중") : "—";
+  $("fileNo").textContent = `${s.file_i || 0}/${s.file_n || 0}`;
+
+  let now = "";
+  const fname = s.files && s.file_i ? s.files[s.file_i - 1]?.name : "";
+  const bad = (s.files || []).filter(f => f.state === "error");
+  const allBad = s.status === "done" && bad.length && bad.length === s.files.length;
+  if (s.status === "running" && s.stage) {
+    now = `<b>${esc(s.stage)}</b>`;
+    if (s.stage === "사업별검토" && s.blocks.length) {
+      const cur = s.blocks.find(b => b.state === "run");
+      now += ` · 사업 ${s.stage_done}/${s.stage_total} 끝` + (cur ? ` — 검토 중: <b>${esc(cur.title)}</b>` : "")
+        + (s.stage_parts ? ` (판단 ${s.stage_part}/${s.stage_parts})` : "");
+    } else if (s.stage_total) now += ` · ${s.stage_done}/${s.stage_total} 묶음`;
+    if (s.stage === "메모삽입") now += ` · 한글에서 메모를 넣고 다시 저장해 검증하는 중 (${hms(s.stage_elapsed)} 경과, 큰 문서는 수십 분)`;
+    if (s.llm_wait) now += `<br>LLM 판단 중: <b>${esc(s.llm_wait.task)}</b> · ${hms(s.llm_wait.sec)}째 답을 기다리는 중`
+      + (s.llm_wait.attempt ? " (형식 오류로 다시 묻는 중)" : "")
+      + (s.cfg && ["high", "xhigh", "max"].includes(s.cfg.think) ? ` — 생각 ${esc(s.cfg.think)}는 판단 하나에 몇 분 걸릴 수 있습니다` : "");
+    if (fname) now += `<br><span>${esc(fname)}</span>`;
+  } else if (s.status === "running") now = "준비 중…";
+  else if (s.status === "done" && bad.length) {   // 프로세스는 정상 종료여도 문서별로 실패했을 수 있다
+    const why = esc(bad[0].summary?.status || "동작 로그를 확인하세요");
+    now = bad.length === s.files.length
+      ? `<b>검토 못 함</b> · ${why}`
+      : `<b>완료(일부 실패 ${bad.length}/${s.files.length}개)</b> · 실패: ${esc(bad[0].name)} — ${why}`;
+  }
+  else if (s.status === "done") now = `<b>완료</b> · 결과 폴더에 메모본과 결과보고서가 있습니다.`;
+  else if (s.status === "stopped") now = `<b>중단됨</b> · '다시 실행할 때'를 <b>이어서 실행</b>으로 두고 시작하면 받은 답을 재사용해 이어서 합니다.`;
+  else if (s.status === "failed") now = `<b>실패</b> · ${esc(s.error || "")} — 동작 로그를 확인하세요.`;
+  else now = "시작을 누르면 진행 상황이 여기에 나타납니다.";
+  $("now").innerHTML = now;
+
+  const ci = s.stage ? s.stages.indexOf(s.stage) : (s.status === "done" && !allBad ? s.stages.length : -1);
+  $("steps").innerHTML = s.stages.map((st, i) => {
+    const cls = i < ci ? "done" : (i === ci && running ? "cur" : (s.status === "done" && !allBad ? "done" : ""));
+    const label = {사업별검토: "사업별 검토", 메모삽입: "메모 삽입", 숫자판정: "숫자 판정", 항목대조: "항목 대조", 분해: "분해", 규칙: "규칙", 정리: "정리"}[st] || st;
+    return `<div class="step ${cls}"><span class="n">${i + 1}</span>${label}</div>`;
+  }).join("");
+
+  const bt = s.by_type || {}, bs = s.by_src || {};
+  $("tFind").textContent = s.findings || 0;
+  $("tFindS").textContent = Object.keys(bt).length ? Object.entries(bt).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(" · ") : "—";
+  const mc = Object.values(s.memos || {}).reduce((a, m) => a + (m.count || 0), 0);
+  const md = Object.values(s.memos || {}).reduce((a, m) => a + (m.dropped || 0), 0);
+  $("tMemo").textContent = mc; $("tMemoS").textContent = Object.keys(s.memos || {}).length ? `버린 지적 ${md}건(중복·오탐 등)` : "문서별 정리 후 집계";
+  $("tLlm").textContent = s.llm.calls; $("tLlmS").textContent = `저장된 답 재사용 ${s.llm.cached}회 · 규칙 ${bs["규칙"] || 0} / LLM ${bs["LLM"] || 0}`;
+  $("tAvg").textContent = s.llm.avg ? s.llm.avg.toFixed(1) + "초" : "—";
+  $("tAvgS").textContent = s.llm.calls ? `입력 ${(s.llm.tin / 1000).toFixed(0)}k · 출력 ${(s.llm.tout / 1000).toFixed(1)}k 토큰`
+    + (s.llm.tthink ? ` (그중 생각 ${(s.llm.tthink / 1000).toFixed(1)}k)` : "") : "—";
+
+  // 사업 지도
+  if (s.blocks && s.blocks.length) {
+    const done = s.blocks.filter(b => b.state === "done").length;
+    $("bmapNote").textContent = `${done}/${s.blocks.length} 끝`;
+    $("bmap").innerHTML = s.blocks.map(b => {
+      const lv = b.state === "done" ? (b.findings >= 5 ? " f3" : b.findings >= 3 ? " f2" : b.findings >= 1 ? " f1" : "") : "";
+      return `<div class="cell ${b.state}${lv}" title="${b.i}. ${esc(b.title)}${b.state === "done" ? ` — 지적 ${b.findings}건` : ""}">${b.i}</div>`;
+    }).join("");
+  } else { $("bmapNote").textContent = ""; }
+
+  // 실시간 지적
+  $("cFeed").textContent = s.findings || 0;
+  if (s.recent && s.recent.length) {
+    $("feed").innerHTML = s.recent.map(f => `<div class="f"><span class="badge ${esc(f.type)}">${esc(f.type)}</span>
+      <div>${esc(f.text)}<div class="src">${esc(f.src)} · ${esc(f.t)}${s.file_n > 1 ? " · " + esc((f.file || "").slice(0, 30)) : ""}</div></div></div>`).join("");
+  }
+
+  // 로그(추가분만)
+  if (s.log && s.log.length) {
+    const box = $("log"); const frag = document.createDocumentFragment();
+    s.log.forEach(x => { const d = document.createElement("div"); d.className = x.kind;
+      d.innerHTML = `<span class="t">${x.t}</span> ${esc(x.text)}`; frag.appendChild(d); });
+    box.appendChild(frag); logCount += s.log.length;
+    while (box.childElementCount > 3000) box.removeChild(box.firstChild);
+    if ($("autoscroll").checked) box.scrollTop = box.scrollHeight;
+    $("cLog").textContent = logCount;
+  }
+  seq = s.seq;
+
+  // LLM 호출
+  $("llmRows").innerHTML = (s.llm_last || []).map(c => `<tr><td>${c.t}</td><td>${esc(c.task)}</td>
+    <td class="num">${c.cached ? "—" : c.sec}</td><td class="num">${c.tin ?? "—"}</td><td class="num">${c.tout ?? "—"}</td><td class="num">${c.tthink ?? "—"}</td>
+    <td>${c.cached ? "저장된 답 재사용" : (c.tout >= 0.93 * (c.cap || 1500) ? "출력 상한 근처" : "")}</td></tr>`).join("") || `<tr><td colspan="7" class="empty">아직 호출이 없습니다.</td></tr>`;
+
+  // 문서 목록
+  $("cFiles").textContent = s.file_n || 0;
+  const ST = {wait: "대기", run: "검토 중", done: "끝", error: "확인 필요"};
+  $("fileRows").innerHTML = (s.files || []).map((f, i) => `<tr><td>${i + 1}</td><td>${esc(f.name)}</td><td>${ST[f.state] || f.state}</td>
+    <td class="num">${f.summary?.memos ?? ""}</td><td>${esc(f.summary?.status ?? "")} ${esc(f.summary?.insert ?? "")}</td></tr>`).join("");
+  const opts = (s.files || []).map(f => f.name.replace(/\.[^.]+$/, ""));
+  const rf = $("resFile"); if (rf.dataset.k !== opts.join("|")) { rf.dataset.k = opts.join("|"); rf.innerHTML = opts.map(o => `<option>${esc(o)}</option>`).join(""); }
+}
+
+// ── 결과 ───────────────────────────────────────────────────────────────
+let resItems = [];
+async function loadResults() {
+  try {
+    const o = await api("/api/outputs");
+    $("resFilesInfo").innerHTML = o.files.length ? "결과 파일: " + o.files.map(f => `${esc(f.name)} (${f.mb}MB, ${f.mtime})`).join(" · ") : "결과 폴더에 아직 파일이 없습니다.";
+    const name = $("resFile").value;
+    resItems = name ? (await api("/api/memos?file=" + encodeURIComponent(name))).items : [];
+    const types = [...new Set(resItems.map(x => x.type))];
+    const cur = $("resType").value;
+    $("resType").innerHTML = `<option value="">전체 유형 (${resItems.length})</option>` + types.map(t => `<option ${t === cur ? "selected" : ""}>${esc(t)}</option>`).join("");
+    drawResults();
+  } catch (e) { toast(e.message); }
+}
+function drawResults() {
+  const t = $("resType").value, q = $("resQ").value.trim();
+  const rows = resItems.filter(x => (!t || x.type === t) && (!q || (x.text + x.anchor).includes(q)));
+  $("resRows").innerHTML = rows.map(x => `<tr><td><span class="badge ${esc(x.type)}">${esc(x.type)}</span></td><td style="white-space:nowrap">${esc(x.source)}</td>
+    <td>${esc(x.anchor)}</td><td>${esc(x.text)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">메모가 없습니다(아직 정리 전이거나 지적 없음).</td></tr>`;
+}
+$("resFile").onchange = loadResults; $("resType").onchange = drawResults; $("resQ").oninput = drawResults; $("btnRes").onclick = loadResults;
+
+// ── 주기적 갱신 ─────────────────────────────────────────────────────────
+let polling = false;
+async function poll() {
+  if (polling) return; polling = true;
+  try { render(await api("/api/state?since=" + seq)); } catch (e) { $("statusText").textContent = "서버 연결 끊김"; }
+  polling = false;
+}
+setInterval(poll, 1000);
+loadSettings().catch(e => toast(e.message)).finally(poll);
+</script>
+<style>.log.onlyev .out { display: none; }</style>
+</body>
+</html>

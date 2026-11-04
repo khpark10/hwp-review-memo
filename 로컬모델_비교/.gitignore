@@ -1,0 +1,12 @@
+# 검토 대상 문서와 검토 결과·개인 설정은 올리지 않는다(코드만 올린다)
+*.hwp
+*.hwpx
+*.csv
+_review*/
+오타점검*/
+비교*_요약.md
+비교용_프롬프트.md
+llm_review/webui_settings.json
+*.bak
+llm_cache.jsonl
+llm_log.jsonl
