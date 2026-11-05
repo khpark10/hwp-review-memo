@@ -279,4 +279,20 @@ def numeric_candidates(lines, tol=0.02):
     for no, msg in tables.sum_candidates(lines):
         if no not in seen:
             out.append({"line": no, "quote": None, "fact": f"표 검산: {msg}", "title": None})
+
+    # 비율·증감률 열 재계산 — 표 안의 % 열이 금액과 맞는지
+    #   check_numbers 가 구버전(--skill 로 옛 사본을 쓸 때)이면 함수가 없으므로 건너뛴다
+    if hasattr(cn, "check_rates"):
+        seen = {c["line"] for c in out}
+        for no, msg in cn.check_rates(lines):
+            if no - 1 not in seen:
+                out.append({"line": no - 1, "quote": None,
+                            "fact": f"비율 검산: {msg}", "title": None})
+
+    # 표 사이 금액 대조 — 같은 사업명이 여러 표에 다른 금액으로 나오는지
+    #   정밀도가 낮으므로(실측 17%) LLM 에 '후보'로만 넘기고, 판정은 LLM 이 한다
+    if hasattr(cn, "check_cross_tables"):
+        for no, msg in cn.check_cross_tables(lines):
+            out.append({"line": no - 1, "quote": None,
+                        "fact": f"표 사이 대조: {msg}", "title": None})
     return out

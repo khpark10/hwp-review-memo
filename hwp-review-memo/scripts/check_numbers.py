@@ -461,6 +461,215 @@ def check_table_sums(lines):
     return out
 
 
+
+# ── 비율·증감률 열 재계산, 표 사이 금액 대조 ────────────────────────────────
+def _pct_cell(c, bare=False):
+    """'59.3%' → 59.3. bare=True 면 머리글이 '%' 인 열이므로 접미사 없이도 숫자를 받는다."""
+    s = (c or "").split("⏎")[0].strip().replace(" ", "")
+    if s.endswith("%"):
+        s = s[:-1]
+    elif not bare:
+        return None
+    s = s.lstrip("△").replace(",", "")
+    if not re.fullmatch(r"-?\d+(?:\.\d+)?", s):
+        return None
+    v = float(s)
+    return v
+
+
+def check_rates(lines):
+    """'%' 머리글 열을 금액에서 다시 계산하고, 비율 열 합이 100인지 본다.
+
+    (1) 증감률: 증감 ÷ 전년도
+    (2) 구성비: 항목 ÷ 같은 표의 계(총액)
+    (3) 구성비 열의 합이 100에서 크게 벗어나는지
+    """
+    out = []
+    for before, rows in table_blocks(lines):
+        if len(rows) < 3:
+            continue
+        # 머리글은 첫 '데이터' 행 앞까지 본다. 첫 총계행이 곧 데이터이므로 그 앞 1~2행이 머리글이다.
+        first_tot = next((i for i, (_, c) in enumerate(rows) if _row_rank(c)[0] is not None), 1)
+        ncol = max(len(c) for _, c in rows)
+        head = [""] * ncol
+        for _, hc in rows[:max(first_tot, 1)]:
+            for j, c in enumerate(hc):
+                head[j] = (head[j] + norm(c))
+        rate_cols = [j for j, h in enumerate(head) if h in ("%", "비율", "증감률")
+                     or h.endswith("%") or "비율" in h or "증감률" in h]
+        for j in rate_cols:
+            h = head[j]
+            bare = h in ("%", "비율", "증감률")
+            vals = []                      # (no, 라벨, 표기값, 그 행의 숫자들)
+            for no, cells in rows[1:]:
+                if j >= len(cells):
+                    continue
+                p = _pct_cell(cells[j], bare=bare)
+                if p is None:
+                    continue
+                nums = [vnum(cells[k]) for k in range(len(cells)) if k != j]
+                nums = [v for v in nums if v is not None]
+                if nums:
+                    vals.append((no, cells[0], p, nums))
+            if len(vals) < 2:
+                continue
+
+            # 열의 성격을 값의 성질로 판단한다.
+            #  · 구성비(점유율): 첫 행이 '계 = 100'이고, 모든 값이 0~100
+            #  · 증감률        : 그 밖. 100을 넘거나 부호가 섞이고, 첫 행이 100이 아님
+            mags = [abs(v[2]) for v in vals]
+            first_lab, first_p = vals[0][1], vals[0][2]
+            has_hundred_top = norm(first_lab) in TOT_RANK and abs(first_p - 100) < 0.6
+            looks_share = (has_hundred_top and max(mags) <= 100.5)
+
+            # (A) 구성비: 금액 ÷ 그 열의 '계' 행 금액.
+            # 기준 금액은 '바로 왼쪽 금액 열'(구성비는 금액 오른쪽에 붙는 것이 보통)을 먼저 본다.
+            if looks_share:
+                cand_cols = [k for k in range(j - 1, -1, -1) if k < ncol]
+                base_col = None
+                for k in cand_cols:
+                    tot = 0.0
+                    seen_tot = False
+                    for no, cells in rows[1:]:
+                        if k < len(cells) and norm(cells[0]) in TOT_RANK:
+                            v = vnum(cells[k])
+                            if v:
+                                tot, seen_tot = v, True
+                                break
+                    if seen_tot:
+                        base_col = k
+                        break
+                base = None
+                if base_col is not None:
+                    for no, cells in rows[1:]:
+                        if norm(cells[0]) in TOT_RANK:
+                            base = vnum(cells[base_col]) if base_col < len(cells) else None
+                            break
+                if base and base > 0:
+                    s = 0.0
+                    for cno, cells in rows[1:]:
+                        if j >= len(cells):
+                            continue
+                        p2 = _pct_cell(cells[j], bare=bare)
+                        if p2 is None:
+                            continue
+                        a = vnum(cells[base_col]) if base_col < len(cells) else None
+                        if a is None:
+                            continue
+                        s += p2
+                        calc = a / base * 100
+                        if not (abs(round(calc, 1) - p2) <= 0.051
+                                or abs(round(calc, 2) - p2) <= 0.006):
+                            out.append((cno, f"'{cells[0]}' {j + 1}열 표기 {p2:g}% / 다시 계산 {calc:,.1f}% "
+                                             f"(기준 {base:,.0f})"))
+                    if abs(s - 100) > 0.6 and 90 < s < 110:
+                        out.append((vals[0][0],
+                                    f"이 열의 비율 합이 {s:,.1f}% (100 이어야 함) — 위 항목 중 값이 틀렸다"))
+                    continue
+
+            # (B) 증감률: (당해 - 전년) ÷ 전년. 부호 규약(△/마이너스/절댓값)이 표마다 달라
+            #     절댓값으로도 비교하고, 방향(△)은 오류로 보지 않는다.
+            for no, lab, p, nums in vals:
+                cands = []
+                for a, b in zip(nums, nums[1:]):
+                    if b:
+                        cands.append((a - b) / b * 100)
+                for c in cands:
+                    if (abs(round(c, 1) - p) <= 0.051 or abs(round(c, 2) - p) <= 0.006
+                            or abs(round(abs(c), 1) - abs(p)) <= 0.051):
+                        break
+                else:
+                    if cands:
+                        out.append((no, f"'{lab}' {j + 1}열 표기 {p:g}% / 다시 계산 "
+                                        + " · ".join(f"{c:,.2f}%" for c in cands)))
+    return out
+
+
+PAIR_SKIP = ("↑", "←", "", "소계", "계", "합계", "총계")
+
+
+def check_cross_tables(lines):
+    """같은 사업명이 여러 표에 나오면 금액이 같은지 본다(요약표 ↔ 상세표 ↔ 부록)."""
+    def norm_name(s):
+        s = re.split(r"⏎", s or "")[0]
+        s = re.sub(r"\([^)]*\)", "", s)
+        return re.sub(r"[\s\[\]·‧,]", "", s)
+
+    # 사업명처럼 보이는 칸: 한글이 2자 이상이고 예산과목 괄호가 아닌 것
+    # 예산과목·부서명은 사업명이 아니므로 대조 대상에서 뺀다
+    NOT_A_PROJECT = ("사무관리비", "공공운영비", "행사운영비", "행사실비지원금", "행사실비보상금",
+                     "시설비", "재료비", "자산및물품취득비", "자산취득비", "민간위탁금",
+                     "민간경상사업보조", "민간자본사업보조", "민간행사사업보조",
+                     "사회보장적수혜금", "기타보상금", "전산개발비", "연구용역비", "수선유지비",
+                     "공기관등에대한경상적위탁사업비", "공기관등에대한자본적위탁사업비",
+                     "자치단체간부담금", "출연금", "기타자본이전", "시설공사보상비", "기본경비")
+
+    def name_like(c):
+        s = re.split(r"⏎", c or "")[0].strip()
+        if not s or s.startswith("(") or s.startswith("【"):
+            return False
+        n = norm_name(s)
+        if n in PAIR_SKIP or n.endswith("과") or n.endswith("관") or n.endswith("소"):
+            return False          # 부서명(…과/…관/…소)
+        if any(n == x or n.startswith(x) for x in NOT_A_PROJECT):
+            return False
+        return len(re.findall(r"[가-힣]", s)) >= 3
+
+    rows = []
+    for no, line in enumerate(lines, 1):
+        if not line.strip().startswith("│"):
+            continue
+        body = line.strip()[1:]
+        cells = [c.strip() for c in body.split("|")]
+        if len(cells) < 3:
+            continue
+        # 사업명은 2열(부서명이 앞에 있는 표) 또는 1열. 예산과목('공기관등에대한…')은 제외한다.
+        for pick in (1, 0):
+            if pick >= len(cells) or not name_like(cells[pick]):
+                continue
+            name = norm_name(cells[pick])
+            if len(name) < 6:
+                continue
+            num_cells = cells[pick + 1:]
+            nums = [vnum(c) for c in num_cells]
+            nums = [v for v in nums if v is not None]
+            if len(nums) < 2:
+                continue
+            prefix = norm_name(cells[0]) if pick == 1 else ""
+            rows.append((no, name, nums, prefix))
+            break
+
+    # 구(區) 이름이 1열에 붙은 표는 같은 이름이라도 구별로 다른 사업이다
+    AREA = ("장안", "권선", "팔달", "영통")
+    seen = {}
+    for no, name, nums, prefix in rows:
+        area = prefix if prefix in AREA else ""
+        seen.setdefault((name, area), []).append((no, nums))
+    out = []
+    for (name, _area), hits in seen.items():
+        if len(hits) < 2:
+            continue
+        # 공통 금액은 '서로 다른 행'에 함께 나올 때만 공통이다.
+        # 한 행 안에서 같은 값이 두 번 나오는 것(예: 요구=검토)은 공통이 아니다.
+        groups = {}
+        for no, nums in hits:
+            for v in set(nums):
+                groups.setdefault(v, set()).add(no)
+        # 0·1 같은 경계값은 어디에나 나오므로 공통 판정에서 뺀다
+        shared = {v for v, where in groups.items() if len(where) >= 2 and abs(v) > 1}
+        if shared:
+            continue
+        # 한쪽만 0 이고 나머지가 같은 경우는 미반영 사업이라 정상이다
+        nonzero = [set(v for v in nums if abs(v) > 1) for _, nums in hits]
+        common_nz = set.intersection(*nonzero) if all(nonzero) else set()
+        if common_nz:
+            continue
+        best = max(hits, key=lambda h: max(h[1]))
+        out.append((best[0], f"'{name[:26]}' 이(가) {len(hits)}곳에 금액이 서로 다르게 나옴 — "
+                             + " / ".join(f"{no}행 {nums[0]:,g}" for no, nums in hits[:4])))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description="숫자 오류 후보 점검")
     ap.add_argument("source", help="문서(.hwp/.hwpx) 또는 full.txt")
@@ -495,7 +704,14 @@ def main():
     print("\n## 일반 표 합계 (계·소계 행 ↔ 아래 행 합, '계' 열 ↔ 오른쪽 열 합 — 칸 안의 표 포함)")
     for no, msg in check_table_sums(lines) or [(0, "(후보 없음)")]:
         print(f"  {no:4d}행  {msg}")
+    print("\n## 비율·증감률 열 (금액에서 다시 계산)")
+    for no, msg in check_rates(lines) or [(0, "(후보 없음)")]:
+        print(f"  {no:4d}행  {msg}")
+    print("\n## 표 사이 금액 대조 (같은 사업명이 여러 표에 나올 때)")
+    for no, msg in check_cross_tables(lines) or [(0, "(후보 없음)")]:
+        print(f"  {no:4d}행  {msg}")
     print("\n※ 후보 목록이다. 올림·반올림 관례와 원문을 확인한 뒤 근거가 분명한 것만 메모로 쓴다.")
+    print("※ 후보를 버릴 때는 원문 행을 직접 확인한다(라벨 계층·중첩표 때문이라고 넘겨짚지 말 것).")
     return 0
 
 
