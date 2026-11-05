@@ -345,6 +345,58 @@ def browse(path):
             "drives": drives}
 
 
+# ── 윈도우 기본 열기 창 ───────────────────────────────────────────────────
+# tkinter는 윈도우에서 탐색기와 같은 기본 대화상자를 쓴다. 서버 스레드에서 Tk를 돌리면
+# 꼬이기 쉬우므로 창 하나마다 짧은 하위 프로세스로 띄운다.
+_PICK_CODE = r'''
+import json, sys, tkinter as tk
+from tkinter import filedialog
+a = json.loads(sys.argv[1])
+root = tk.Tk(); root.withdraw(); root.attributes("-topmost", True); root.update()
+kw = {"parent": root, "title": a["title"]}
+if a["dir"]:
+    kw["initialdir"] = a["dir"]
+if a["kind"] == "folder":
+    r = filedialog.askdirectory(mustexist=True, **kw)
+else:
+    r = filedialog.askopenfilename(initialfile=a["file"], filetypes=[tuple(t) for t in a["types"]], **kw)
+root.destroy()
+sys.stdout.write(json.dumps({"path": r or ""}))
+'''
+_PICK_KINDS = {
+    "file": ("검토할 한글 문서 고르기", [("한글 문서", "*.hwp *.hwpx"), ("모든 파일", "*.*")]),
+    "folder": ("검토할 폴더 고르기", []),
+    "list": ("신청 목록 파일 고르기", [("목록", "*.txt *.csv"), ("모든 파일", "*.*")]),
+}
+_PICK_LOCK = threading.Lock()
+
+
+def pick(kind, initial=""):
+    """윈도우 열기 창을 띄우고 고른 경로를 돌려준다. 취소하면 path가 빈 문자열."""
+    if os.name != "nt":
+        raise ValueError("윈도우에서만 기본 열기 창을 쓸 수 있습니다")
+    if kind not in _PICK_KINDS:
+        raise ValueError(f"모르는 종류: {kind}")
+    if not _PICK_LOCK.acquire(blocking=False):
+        raise ValueError("열기 창이 이미 떠 있습니다. 작업 표시줄에서 찾아 닫아 주세요")
+    try:
+        title, types = _PICK_KINDS[kind]
+        p = (initial or "").strip().strip('"')
+        d, f = (p, "") if os.path.isdir(p) else (os.path.dirname(p), os.path.basename(p))
+        if not os.path.isdir(d):
+            d, f = "", ""
+        arg = json.dumps({"kind": "folder" if kind == "folder" else "file", "title": title,
+                          "types": types, "dir": d, "file": f})
+        r = subprocess.run([sys.executable, "-c", _PICK_CODE, arg], capture_output=True, text=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0:
+            raise ValueError("열기 창을 띄우지 못했습니다: " + (r.stderr.strip().splitlines() or ["?"])[-1])
+        path = json.loads(r.stdout or "{}").get("path", "")
+        return {"path": os.path.normpath(path) if path else ""}
+    finally:
+        _PICK_LOCK.release()
+
+
 def models(server, backend="auto", api_key=""):
     # 서버가 꺼져 있어도 화면은 떠야 하므로 list_models는 예외 대신 error를 채운다
     backend = backend if backend in llm.BACKENDS else "auto"
@@ -426,6 +478,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if u.path == "/api/stop":
                 return self._send(200, {"ok": RUN.stop()})
+            if u.path == "/api/pick":
+                # 창은 서버 PC 화면에 뜨므로, 다른 PC에서 접속했으면 화면 안 찾아보기를 쓰게 한다
+                if self.client_address[0] not in ("127.0.0.1", "::1"):
+                    return self._send(409, {"error": "remote"})
+                b = self._body()
+                return self._send(200, pick(b.get("kind"), b.get("initial", "")))
             if u.path == "/api/open":
                 what = self._body().get("what")
                 cfg = RUN.cfg or load_settings()

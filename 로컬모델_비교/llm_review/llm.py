@@ -153,8 +153,9 @@ def list_models(server, backend="auto", timeout=8, api_key=None):
             # vLLM·SGLang은 띄울 때 올린 모델만 내놓으므로 목록 = 메모리에 올라간 모델
             data = _get(base + "/v1/models", timeout, api_key).get("data", [])
             out["models"] = [{"name": m["id"], "gb": None, "params": ""} for m in data]
-            # 문맥 길이: vLLM·SGLang은 max_model_len, LiteLLM 프록시는 max_input_tokens
-            out["loaded"] = [{"name": m["id"], "ctx": m.get("max_model_len") or m.get("max_input_tokens")}
+            # 문맥 길이: vLLM·SGLang은 max_model_len, LiteLLM 프록시는 max_input_tokens, llama.cpp는 meta.n_ctx
+            out["loaded"] = [{"name": m["id"], "ctx": m.get("max_model_len") or m.get("max_input_tokens")
+                              or (m.get("meta") or {}).get("n_ctx")}
                              for m in data]
     except Exception as ex:
         out["error"] = _http_detail(ex)
