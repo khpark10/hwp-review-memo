@@ -6,6 +6,10 @@
 
 - 현재 Windows 개발 환경에서 Python 3.11 가상환경과 독립 프로젝트로 실행했다. 서비스 코드에서 Windows COM을 사용하지 않는다.
 - Windows 자동 시험: **67 passed, 1 skipped**. Linux 실제 변환 시험은 이 PC에서 생략한다. FastAPI 시험 클라이언트의 HTTPX 전환 예정 경고 1건이 있으며 시험 실패는 없다.
+- GitHub Actions의 Linux Docker 시험: **68 passed**. 실제 LibreOffice + H2Orestart로 가상 HWPX를 변환하고, 로컬 시험 LLM 검토와 결과 PDF 다운로드까지 확인했다. 별도 변환 스모크 시험에서 텍스트가 포함된 18,380바이트 PDF를 생성했다.
+- 배포 이미지로 컨테이너 기동, HTTP 상태, 볼륨에 생성된 비밀번호를 이용한 로그인을 확인했다. Docker Compose 기본 설정과 로컬 빌드 설정도 검증했다.
+- 검증한 이미지를 비공개 GHCR에 게시했고 약 442MB의 Docker 설치 묶음을 생성했다. [성공한 실행과 설치 묶음](https://github.com/khpark10/hwp-review-memo/actions/runs/42773981690)에서 확인할 수 있다. 설치 묶음 보관 기간은 3일이다.
+- 검증 코드: `4141a321f43d70aa11751f68f73a31d0385dcb67`. 고정 이미지: `ghcr.io/khpark10/pdf-review-memo:sha-4141a321f43d`, digest: `sha256:b3ecadb6b570a6ee1bfc821d1f81a63b6f7c76dda6b07abd4148fc5ea8ba0a9b`.
 - Python 모듈 컴파일과 JavaScript 문법 검사 통과.
 - 실제 브라우저에서 가상 HWPX 선택 → 업로드 → 작업 상태 → 검토 결과 → 원문 문구 선택 강조 → 옆 메모 PDF 다운로드를 확인했다. 이 전체 시험은 로컬 시험용 LLM과 시험용 변환기를 사용했다.
 - 원문을 유지한 PDF, 항상 보이는 한국어 메모, 메모 과밀/긴 메모의 이어지는 페이지, 위치 미확정 의견의 별도 페이지를 확인했다.
@@ -22,7 +26,7 @@ HWPX 및 ODT 합성 자료로 중첩 표의 부모 셀과 단위가 보존되는
 ## 아직 실행하지 못한 실제 환경 검증
 
 1. 이 PC에서는 내부 서버 http://192.168.136.220:4000 의 모델 목록 요청이 시간 초과였다. deepseek-v4.1-flash의 실제 응답 품질과 해당 프록시의 JSON 스키마·생각 단계 지원은 확인하지 못했다.
-2. 이 환경에는 Docker 실행기가 없어 Linux Docker 이미지를 실제로 빌드·실행하지 못했다. 실제 LibreOffice + H2Orestart 변환 스모크 시험은 Linux 서버에서 실행해야 한다.
+2. 이 Windows PC에는 Docker Desktop이 없어 Windows 호스트에서의 컨테이너 실행은 직접 확인하지 못했다. 위 Linux 이미지 빌드·실행과 변환 시험은 GitHub Actions에서 수행했다.
 3. 실제 업무 문서의 글꼴·쪽 나눔·복잡한 중첩 표 재현 품질은 합성 자료만으로 보증하지 않는다. 대표 HWP/HWPX로 변환 PDF와 원문을 비교해야 한다.
 
 위 한계를 실제 검증 성공으로 보고하지 않는다. Linux 시험 절차는 다음과 같다.
