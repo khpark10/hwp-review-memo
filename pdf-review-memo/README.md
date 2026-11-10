@@ -4,21 +4,45 @@ Linux에서 HWP/HWPX를 업로드하고 내부 LLM으로 검토한 뒤, **원문
 
 ![업로드 화면](docs/ui_home.jpg)
 
-## 빠른 시작: Linux Docker
+## 빠른 시작: Windows / Linux Docker
 
-이 `pdf-review-memo` 폴더를 Linux 서버에 복사한다. Python은 최초 설정 파일 생성에만 필요하다.
+Windows에서는 Docker Desktop의 **Linux 컨테이너**를 사용한다. 호스트에 Python, 한글, LibreOffice를 설치할 필요가 없다. 이미지에 LibreOffice, Java, H2Orestart v0.8.0과 한국어 글꼴을 포함한다. H2Orestart 다운로드는 고정 버전과 SHA-256으로 검증한다. Docker Compose 2.24 이상이 필요하다.
+
+이 폴더에서 다음 명령을 실행한다. 비공개 이미지이므로 레지스트리 접근 권한이 있는 GitHub 계정으로 로그인한다.
 
 ```bash
-cd pdf-review-memo
-python3 scripts/init_env.py
-# .env의 APP_PASSWORD를 확인하고 필요하면 LLM_API_KEY를 입력한다.
-docker compose up -d --build
-docker compose logs -f review
+docker login ghcr.io -u khpark10
+docker compose pull
+docker compose up -d
+docker compose exec review python scripts/show_password.py
 ```
 
-브라우저에서 `http://서버주소:8765`에 접속하고 `.env`에 생성된 접근 비밀번호를 입력한다. Docker 이미지에 LibreOffice, Java, H2Orestart v0.8.0, 한국어 글꼴을 포함한다. H2Orestart 다운로드는 고정 버전과 SHA-256으로 검증한다. 업로드와 결과는 `review-data` Docker 볼륨에 보관한다.
+Windows 브라우저에서는 `http://localhost:8765`, Linux 서버에서는 `http://서버주소:8765`에 접속하고 마지막 명령으로 확인한 비밀번호를 입력한다. 첫 실행 때 비밀번호를 자동 생성해 `review-data` Docker 볼륨에 저장한다. 업로드·결과와 비밀번호는 컨테이너를 갱신해도 유지된다. `.env`는 선택 사항이며 서버 주소나 API 키를 바꾸려면 `.env.example`을 복사해 설정한다.
+
+레지스트리 로그인 대신 GitHub Actions의 **Docker 이미지 설치 묶음**을 내려받아 `docker load`로 실행할 수도 있다. Windows 준비, 설치 묶음, 네트워크 점검은 [Docker 실행 안내](docs/DOCKER_WINDOWS.md)를 참고한다. PowerShell에서는 `./start.ps1`로 시작할 수 있다.
 
 외부 접속에는 접근 비밀번호를 설정한다. HTTPS 리버스 프록시를 사용할 때는 `COOKIE_SECURE=true`로 바꾼다. 같은 서버의 프록시 뒤에서는 `BIND_HOST=127.0.0.1`로 포트 노출을 제한할 수 있다. 서로 다른 사용자는 브라우저 세션별로 작업을 구분한다. 조직 계정/SSO 연동은 포함하지 않는다.
+
+## 수정 → 시험 → 이미지 배포
+
+저장소 루트의 `.github/workflows/pdf-review-docker.yml`이 이 폴더 변경을 감지한다. Linux Docker 안에서 자동 시험과 실제 LibreOffice 변환, 서비스 기동·로그인을 확인한 뒤 `ghcr.io/khpark10/pdf-review-memo:latest`와 `sha-커밋앞12자리` 이미지를 게시한다. 실패하면 이미지를 갱신하지 않는다. 저장소와 이미지는 비공개로 유지한다.
+
+운영 PC에서는 다음 명령으로 새 이미지를 반영한다. Windows에서는 `./update.ps1`도 사용할 수 있다.
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+GitHub Actions의 **Run workflow → export_image**를 선택하면 `docker load`용 이미지와 실행 파일을 묶은 설치 파일도 만든다. 설치 묶음의 보관 기간은 3일이다. 첫 실행에도 자동 생성한다. 서버로 자동 SSH 배포하지 않으며, 실행 중인 서비스 반영은 위 명령으로 수행한다.
+
+소스를 직접 수정하면서 로컬에서 빌드하려면 다음 명령을 사용한다.
+
+```bash
+docker compose -f compose.yaml -f compose.build.yaml up -d --build
+```
+
+Windows에서는 `./start.ps1 -LocalBuild`, 갱신할 때는 `./update.ps1 -LocalBuild`를 사용할 수 있다.
 
 ## 기본 설정
 
@@ -145,7 +169,7 @@ pytest
 python scripts/smoke_conversion.py
 ```
 
-자동 시험은 가짜 변환기와 로컬 가짜 LLM으로 실패·취소·재시도를 포함한 전체 흐름을 검증한다. `smoke_conversion.py`는 **실제 LibreOffice + H2Orestart**가 설치된 환경에서 별도로 실행한다. 이 폴더를 독립 저장소로 사용하면 `.github/workflows/test.yml`이 Linux 시험과 Docker 변환 스모크 시험을 실행한다.
+자동 시험은 가짜 변환기와 로컬 가짜 LLM으로 실패·취소·재시도를 포함한 전체 흐름을 검증한다. Docker의 `test` 단계에서는 실제 LibreOffice로 업로드부터 결과 PDF까지도 검사한다. `smoke_conversion.py`는 **실제 LibreOffice + H2Orestart**가 설치된 환경에서 실행한다. 현재 저장소의 활성 파이프라인은 루트의 `.github/workflows/pdf-review-docker.yml`이다. 이 폴더 안의 `.github/workflows/test.yml`은 독립 저장소로 분리할 때 사용하는 시험 템플릿이다.
 
 현재 작업 환경에서 확인한 범위는 [검증 기록](docs/VALIDATION.md)을 참고한다. 배포 의존성의 라이선스와 기존 코드의 출처는 [THIRD_PARTY.md](THIRD_PARTY.md)에 기록했다.
 

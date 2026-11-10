@@ -1,0 +1,119 @@
+name: PDF Review Docker
+
+on:
+  push:
+    branches: [main]
+    paths: ['pdf-review-memo/**', '.github/workflows/pdf-review-docker.yml']
+  pull_request:
+    paths: ['pdf-review-memo/**', '.github/workflows/pdf-review-docker.yml']
+  workflow_dispatch:
+    inputs:
+      export_image:
+        description: 'Also create a downloadable Docker image archive'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: pdf-review-docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose configuration
+        working-directory: pdf-review-memo
+        run: |
+          docker compose config --quiet
+          docker compose -f compose.yaml -f compose.build.yaml config --quiet
+      - name: Image metadata
+        id: meta
+        shell: bash
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/pdf-review-memo" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Unit tests and real LibreOffice conversion
+        uses: docker/build-push-action@v6
+        with:
+          context: ./pdf-review-memo
+          target: test
+          build-args: SOURCE_REVISION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+      - name: Load the runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./pdf-review-memo
+          target: runtime
+          load: true
+          tags: pdf-review-memo:ci
+          build-args: SOURCE_REVISION=${{ github.sha }}
+          cache-from: type=gha
+          provenance: false
+      - name: Run the service container and verify password login
+        shell: bash
+        run: |
+          docker run -d --name pdf-review-smoke -p 127.0.0.1:18765:8765 -v pdf-review-smoke-data:/app/data pdf-review-memo:ci
+          ready=0
+          for attempt in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18765/api/health > /dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then docker logs pdf-review-smoke; exit 1; fi
+          docker exec pdf-review-smoke python -c 'import json,urllib.request; from pathlib import Path; password=Path("/app/data/access-password").read_text().strip(); data=json.dumps({"password":password}).encode(); request=urllib.request.Request("http://127.0.0.1:8765/api/session",data=data,headers={"Content-Type":"application/json"}); response=urllib.request.urlopen(request); assert response.status==200 and response.headers.get("Set-Cookie"); print("Container health, persistent password, and login passed.")'
+      - name: Log in to the private GitHub container registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tested image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        shell: bash
+        run: |
+          docker tag pdf-review-memo:ci "$IMAGE:latest"
+          docker tag pdf-review-memo:ci "$IMAGE:sha-$SHORT_SHA"
+          docker push "$IMAGE:sha-$SHORT_SHA"
+          docker push "$IMAGE:latest"
+          printf '### Tested Docker image\n\n`%s:latest`\n\nImmutable revision tag: `%s:sha-%s`\n\nSource: `%s`\n' "$IMAGE" "$IMAGE" "$SHORT_SHA" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Export a Docker-only install bundle
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.run_number == 1 || inputs.export_image)
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        shell: bash
+        run: |
+          mkdir -p release
+          docker image save "$IMAGE:latest" "$IMAGE:sha-$SHORT_SHA" | gzip -1 > release/pdf-review-memo-image.tar.gz
+          cp pdf-review-memo/compose.yaml pdf-review-memo/.env.example pdf-review-memo/start.ps1 pdf-review-memo/update.ps1 release/
+          cp pdf-review-memo/docs/DOCKER_WINDOWS.md release/README.md
+          printf '%s\n' "$GITHUB_SHA" > release/SOURCE_REVISION.txt
+          cd release
+          sha256sum pdf-review-memo-image.tar.gz > SHA256SUMS
+      - name: Upload the install bundle
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.run_number == 1 || inputs.export_image)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdf-review-memo-docker-linux-amd64-${{ steps.meta.outputs.short_sha }}
+          path: release/
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 3
+      - name: Clean up the test container
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f pdf-review-smoke 2>/dev/null || true
+          docker volume rm pdf-review-smoke-data 2>/dev/null || true

@@ -1,0 +1,7 @@
+services:
+  review:
+    image: pdf-review-memo:local
+    pull_policy: never
+    build:
+      context: .
+      target: runtime

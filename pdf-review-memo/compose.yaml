@@ -1,10 +1,12 @@
 services:
   review:
-    build: .
+    image: ${PDF_REVIEW_IMAGE:-ghcr.io/khpark10/pdf-review-memo:latest}
     init: true
     ports:
       - "${BIND_HOST:-0.0.0.0}:${APP_PORT:-8765}:8765"
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       APP_HOST: 0.0.0.0
       APP_PORT: 8765

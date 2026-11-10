@@ -5,7 +5,7 @@
 ## 확인한 결과
 
 - 현재 Windows 개발 환경에서 Python 3.11 가상환경과 독립 프로젝트로 실행했다. 서비스 코드에서 Windows COM을 사용하지 않는다.
-- 최종 자동 시험: **66 passed**. FastAPI 시험 클라이언트의 HTTPX 전환 예정 경고 1건이 있으며 시험 실패는 없다.
+- Windows 자동 시험: **67 passed, 1 skipped**. Linux 실제 변환 시험은 이 PC에서 생략한다. FastAPI 시험 클라이언트의 HTTPX 전환 예정 경고 1건이 있으며 시험 실패는 없다.
 - Python 모듈 컴파일과 JavaScript 문법 검사 통과.
 - 실제 브라우저에서 가상 HWPX 선택 → 업로드 → 작업 상태 → 검토 결과 → 원문 문구 선택 강조 → 옆 메모 PDF 다운로드를 확인했다. 이 전체 시험은 로컬 시험용 LLM과 시험용 변환기를 사용했다.
 - 원문을 유지한 PDF, 항상 보이는 한국어 메모, 메모 과밀/긴 메모의 이어지는 페이지, 위치 미확정 의견의 별도 페이지를 확인했다.
@@ -28,10 +28,9 @@ HWPX 및 ODT 합성 자료로 중첩 표의 부모 셀과 단위가 보존되는
 위 한계를 실제 검증 성공으로 보고하지 않는다. Linux 시험 절차는 다음과 같다.
 
 ```bash
-python3 scripts/init_env.py
-docker compose build
-docker compose run --rm --entrypoint python review scripts/smoke_conversion.py
-docker compose up -d
+docker compose -f compose.yaml -f compose.build.yaml build
+docker compose -f compose.yaml -f compose.build.yaml run --rm --entrypoint python review scripts/smoke_conversion.py
+docker compose -f compose.yaml -f compose.build.yaml up -d
 ```
 
 이후 실제 업무 문서를 올려 내부 LLM 접속, 수치 판단 이력, 옆 메모 PDF를 확인한다. 해당 환경의 API 키가 필요하면 .env의 LLM_API_KEY에 설정한다.
