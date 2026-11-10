@@ -1,0 +1,152 @@
+# PDF Review Memo · 문서 검토실
+
+Linux에서 HWP/HWPX를 업로드하고 내부 LLM으로 검토한 뒤, **원문 오른쪽에 의견이 항상 펼쳐진 PDF**를 받는 웹서비스다. 한글 설치나 COM을 사용하지 않는다. `llm_review`의 프롬프트와 순수 Python 규칙을 독립 프로젝트 안으로 옮겨 활용했다.
+
+![업로드 화면](docs/ui_home.jpg)
+
+## 빠른 시작: Linux Docker
+
+이 `pdf-review-memo` 폴더를 Linux 서버에 복사한다. Python은 최초 설정 파일 생성에만 필요하다.
+
+```bash
+cd pdf-review-memo
+python3 scripts/init_env.py
+# .env의 APP_PASSWORD를 확인하고 필요하면 LLM_API_KEY를 입력한다.
+docker compose up -d --build
+docker compose logs -f review
+```
+
+브라우저에서 `http://서버주소:8765`에 접속하고 `.env`에 생성된 접근 비밀번호를 입력한다. Docker 이미지에 LibreOffice, Java, H2Orestart v0.8.0, 한국어 글꼴을 포함한다. H2Orestart 다운로드는 고정 버전과 SHA-256으로 검증한다. 업로드와 결과는 `review-data` Docker 볼륨에 보관한다.
+
+외부 접속에는 접근 비밀번호를 설정한다. HTTPS 리버스 프록시를 사용할 때는 `COOKIE_SECURE=true`로 바꾼다. 같은 서버의 프록시 뒤에서는 `BIND_HOST=127.0.0.1`로 포트 노출을 제한할 수 있다. 서로 다른 사용자는 브라우저 세션별로 작업을 구분한다. 조직 계정/SSO 연동은 포함하지 않는다.
+
+## 기본 설정
+
+| 설정 | 기본값 | 설명 |
+| --- | --- | --- |
+| `LLM_SERVER` | `http://192.168.136.220:4000` | 사용자가 지정한 내부 서버 |
+| `LLM_MODEL` | `deepseek-v4.1-flash` | 검토 모델 |
+| `LLM_BACKEND` | `auto` | Ollama → OpenAI 호환 순서로 감지 |
+| `LLM_THINK` | `off` | 기존 llm_review와 같은 생각 단계 |
+| `LLM_API_KEY` | 빈 값 | 인증이 필요한 프록시/서버의 키, 브라우저에 반환하지 않음 |
+| `CHUNK_LINES` | `60` | 문장 검토 묶음, 경계 2줄 중첩 |
+| `KEEP_MEDIUM` | `false` | 높은 확신 의견만 포함 |
+| `JOB_CONCURRENCY` | `1` | 독립 검토 프로세스 동시 수 |
+| `MAX_UPLOAD_MB` | `100` | 원본 파일 크기 제한 |
+| `MAX_ZIP_MB` | `256` | HWPX 내부 항목 총 크기 제한 |
+| `MAX_PAGES` | `300` | 변환 PDF 페이지 수 제한 |
+| `RETENTION_HOURS` | `168` | 완료/취소/실패 결과의 보관 시간 |
+
+전체 설정은 `.env.example`과 `app/config.py`에 있다. 브라우저에서 모델, 서버 종류, 생각 단계, 확신 기준과 묶음 크기를 작업별로 고를 수 있다. LLM 주소와 API 키, 변환 명령은 서버 관리 설정이다. `off`일 때 출력 토큰 기본 상한은 2,000이며, 생각 단계가 높으면 상한을 늘린다. `LLM_MAX_TOKENS`로 직접 지정할 수 있다.
+
+## 사용하는 흐름
+
+1. 브라우저에서 HWP 또는 HWPX 파일을 선택하거나 끌어 놓는다.
+2. 검토 모델을 확인하고 **검토 시작**을 누른다.
+3. PDF 변환, 본문·표 추출, 프로그램 검산, LLM 검토, PDF 생성 상태를 확인한다.
+4. 왼쪽 원문과 오른쪽 의견 목록을 함께 읽는다. 의견을 누르면 해당 페이지와 문구가 강조된다.
+5. **옆 메모 PDF**와 **검토 근거 JSON**을 내려받는다. 변환 PDF도 별도로 받을 수 있다.
+
+PDF는 텍스트와 벡터를 유지한 원문 옆에 메모 내용을 페이지 요소로 그린다. PDF 뷰어의 팝업 주석 기능에 의존하지 않는다. 메모가 많은 원문 페이지는 반복 배치해 이어지는 메모를 모두 싣고, 위치가 불분명한 의견은 별도 페이지에 남긴다. 원문 파일을 덮어쓰지 않는다.
+
+취소하면 해당 작업의 변환기와 검토 프로세스를 함께 종료한다. 다시 검토할 때는 그 작업에서 받은 유효한 LLM 응답만 재사용한다. 재시작 중 끊긴 작업은 `중단됨`으로 표시하며 사용자가 재시도할 수 있다. 같은 문서를 새로 업로드하면 별도 작업이 된다.
+
+## Linux에서 직접 실행
+
+Python 3.11 이상이 필요하다. Ubuntu/Debian에서 LibreOffice Writer, Java, 한국어 글꼴과 H2Orestart를 설치한다. 배포판에 `libreoffice-h2orestart`가 있으면 해당 패키지를 사용할 수 있다. 없으면 [공식 릴리스](https://github.com/ebandal/H2Orestart/releases)의 확장을 설치한다. Dockerfile의 고정 버전 설치 방법을 참고할 수 있다.
+
+```bash
+sudo apt-get update
+sudo apt-get install libreoffice-writer libreoffice-java-common default-jre-headless fonts-nanum
+# 해당 배포판에서 제공하는 경우:
+sudo apt-get install libreoffice-h2orestart
+
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.lock
+pip install --no-deps -e .
+python scripts/init_env.py
+# 다른 PC에서 접속하려면 .env의 APP_HOST=0.0.0.0
+python -m app
+```
+
+uvicorn을 직접 사용할 경우 **웹 프로세스는 하나**로 실행한다. 작업의 병렬성은 `JOB_CONCURRENCY`로 설정한다.
+
+```bash
+uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8765 --workers 1
+```
+
+Windows에서도 서버와 검토 엔진을 실행할 수 있지만, 기본 변환기는 설치된 LibreOffice + H2Orestart가 필요하다. COM으로 자동 전환하지 않는다.
+
+## 변환기를 교체하려면
+
+원본 배치 재현이 중요한 문서는 한컴 통합문서뷰어 같은 Linux 지원 변환기를 연결할 수 있다. 운영자가 작성한 래퍼가 입력을 받아 지정한 출력 경로에 **텍스트가 포함된 PDF**를 쓰도록 한다.
+
+```dotenv
+CONVERTER=command
+CONVERTER_COMMAND=["/opt/hancom-adapter/convert","{input}","{output}"]
+```
+
+명령은 셸을 거치지 않는 인수 배열이다. 표준 출력/오류는 작업별 `work/converter.log`에 남긴다. 변환 시간, 결과 파일과 PDF 텍스트 유무를 검사하며 실패 시 임의의 PDF를 대신 만들지 않는다. LibreOffice는 작업마다 독립 프로필을 쓴다.
+
+## 검토 범위와 미완료 표시
+
+- HWPX: 원본 XML에서 본문과 병합·중첩 표를 읽고, 표 셀 ID를 보존한다.
+- HWP: 기본 변환기는 ODT 중간문서도 만들어 중첩·병합 표 구조를 추출한다. ODT가 없는 변환기에서는 PDF 본문·표 추출로 대체하고 그 범위를 결과에 남긴다.
+- 프로그램: 산식, 일반 표 합계, 산출내역, 재원표, 비율·증감률, 반복 표기와 서식 잔존 등을 검사한다. 표의 의미와 반올림 관례는 LLM이 판정한다.
+- LLM: 문장, 오탈자, 같은 항목의 의미와 앞뒤 모순을 검토한다. 인용은 원문에 실제로 있는지 확인한다.
+- 숫자 의견: 프로그램이 합계·소계·총계·구성비와 중첩 표의 연결을 계산한다. 단위·계층·대응이 애매하면 LLM이 실제 셀과 계산 관계를 선택하고 프로그램이 다시 계산한다. 모델이 임의로 만든 계산값으로 대체하지 않는다.
+- 숫자 판단 이력: `numeric_audit`에 표별·셀별 관계와 일치/차이/미확정을, `numeric_context`에 LLM의 해석과 원문 근거·채택 여부를 남긴다. 브라우저에서도 판단 근거를 펼쳐 볼 수 있다. 반올림/비교 불가로 제외할 때는 원문 인용을 검사한다.
+- 그림·사진 속 글자는 OCR/비전 검토에 포함되지 않는다. LLM 기반 검토가 모든 오류의 발견을 보장하지 않는다.
+
+모델 응답이 잘렸거나 스키마/후보 ID가 맞지 않으면 재시도한다. 그래도 실패한 범위는 JSON의 `coverage`와 `numeric_decisions`에 남기고 **일부 검토 미완료**로 표시한다. 빈 지적 목록과 검토 실패를 구별한다. 의견의 PDF 위치를 확정하지 못한 경우에도 의견을 삭제하지 않고 별도 페이지에 싣는다.
+
+## 파일 구성과 API
+
+```text
+app/main.py          인증·업로드·작업·다운로드 API
+app/manager.py       영속 대기열과 프로세스 관리
+app/worker.py        문서 하나의 전체 처리
+app/documents.py     HWP/HWPX 검증·Linux 변환·구조 추출
+app/odt.py           HWP의 ODT 중간문서에서 중첩·병합 표 추출
+app/engine.py        규칙·수치·LLM 검토 흐름
+app/llm.py           Ollama/OpenAI 호환 호출과 엄격한 응답 검증
+app/numeric*.py      Decimal 계산과 구조화된 표 검산
+app/table_audit.py   총계·소계·열 합계·중첩 표·비율의 계산 이력
+app/numeric_context.py LLM의 수치 문맥 판단과 관계 재검산
+app/pdf_output.py    문구 위치 연결·옆 메모 PDF·미리보기 이미지
+app/legacy/          기존 순수 Python 코드의 독립 사본
+app/static/          외부 CDN 없는 HTML/CSS/JavaScript
+docs/PLAN_KO.md      검토·설계·구현 계획
+docs/VALIDATION.md   실행한 검증과 남은 실제 환경 확인
+docs/NUMERIC_REVIEW_KO.md 원래 스킬 대비 차이 및 수치 검산 보강
+examples/sample.hwpx 오류를 넣은 가상 문서
+```
+
+| 요청 | 기능 |
+| --- | --- |
+| `POST /api/session` | 접근 비밀번호로 세션 생성 |
+| `GET /api/config`, `/api/models` | 기본 설정, 사용 가능한 모델 |
+| `POST /api/jobs` | multipart `file`, JSON 문자열 `options`로 검토 등록 |
+| `GET /api/jobs`, `/api/jobs/{id}` | 내 작업과 상태·의견 조회 |
+| `POST /api/jobs/{id}/cancel`, `/retry` | 취소·재시도 |
+| `GET /api/jobs/{id}/files/pdf` | 옆 메모 PDF |
+| `GET /api/jobs/{id}/files/json` | 전체 검토 근거 JSON |
+| `GET /api/jobs/{id}/files/original` | 변환 PDF |
+| `DELETE /api/jobs/{id}` | 완료된 원본·결과·캐시 삭제 |
+
+기본 저장 경로는 `data/jobs/<임의 ID>/`이며 원본, 작업 중간 파일, 로그, JSON, 결과 PDF를 보관한다. 삭제와 보관 기간 정리는 이 전용 작업 디렉터리에만 적용한다. 브라우저 세션이 만료되거나 쿠키를 지우면 이전 작업 소유권을 복구하는 계정 기능은 없다. 기본 보관 기간과 세션 수명은 7일이다.
+
+## 시험
+
+```bash
+pip install -e '.[test]'
+pytest
+python scripts/smoke_conversion.py
+```
+
+자동 시험은 가짜 변환기와 로컬 가짜 LLM으로 실패·취소·재시도를 포함한 전체 흐름을 검증한다. `smoke_conversion.py`는 **실제 LibreOffice + H2Orestart**가 설치된 환경에서 별도로 실행한다. 이 폴더를 독립 저장소로 사용하면 `.github/workflows/test.yml`이 Linux 시험과 Docker 변환 스모크 시험을 실행한다.
+
+현재 작업 환경에서 확인한 범위는 [검증 기록](docs/VALIDATION.md)을 참고한다. 배포 의존성의 라이선스와 기존 코드의 출처는 [THIRD_PARTY.md](THIRD_PARTY.md)에 기록했다.
+
+![검토 결과 화면 - 시험용 변환기와 LLM](docs/ui_result.jpg)

@@ -16,6 +16,15 @@ python .\install_offline.py             # 감지된 에이전트에 설치
 
 자세한 내용: [INSTALL_KO.md](INSTALL_KO.md) · 변경 내역: [hwp-review-memo/CHANGELOG.md](hwp-review-memo/CHANGELOG.md) · 검증 기록: [VALIDATION_KO.txt](VALIDATION_KO.txt)
 
+## Linux PDF 검토 웹서비스
+
+[`pdf-review-memo/`](pdf-review-memo/README.md)는 브라우저에서 HWP/HWPX를 업로드하고 내부 LLM으로 검토한 뒤,
+원문 오른쪽에 의견이 펼쳐진 PDF를 내려받는 독립 서비스입니다. 한글 COM 없이 Linux Docker에서 실행하도록 구성했습니다.
+
+총계·소계·중첩 표의 금액을 검산하고, 애매한 단위와 계산 관계는 LLM이 해석한 뒤 프로그램이 다시 계산합니다.
+실행 방법과 기본 설정은 [서비스 안내](pdf-review-memo/README.md), 설계는 [계획서](pdf-review-memo/docs/PLAN_KO.md),
+실제 실행한 검증과 남은 환경 확인은 [검증 기록](pdf-review-memo/docs/VALIDATION.md)에 있습니다.
+
 ## 구성
 
 | 경로 | 내용 |

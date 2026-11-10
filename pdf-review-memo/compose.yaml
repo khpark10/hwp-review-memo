@@ -1,0 +1,21 @@
+services:
+  review:
+    build: .
+    init: true
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${APP_PORT:-8765}:8765"
+    env_file: .env
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8765
+      DATA_DIR: /app/data
+    volumes:
+      - review-data:/app/data
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: 3g
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  review-data:

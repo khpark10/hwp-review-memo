@@ -1,0 +1,225 @@
+from contextlib import asynccontextmanager
+import ipaddress
+import json
+from pathlib import Path
+import secrets
+import shutil
+from urllib.parse import urlsplit
+import uuid
+
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from .auth import Sessions
+from .config import ReviewOptions, Settings
+from .documents import DocumentError, inspect_upload
+from .llm import models
+from .manager import JobManager
+from .store import Store, TERMINAL
+
+STATIC=Path(__file__).parent/'static'
+COOKIE='review_session'
+
+
+class BodyLimit:
+    def __init__(self,app,limit): self.app,self.limit=app,limit
+
+    async def __call__(self,scope,receive,send):
+        if scope['type']!='http': return await self.app(scope,receive,send)
+        headers=dict(scope['headers'])
+        try: size=int(headers.get(b'content-length',b'0'))
+        except ValueError: size=self.limit+1
+        if size>self.limit:
+            return await JSONResponse({'detail':'업로드 크기 제한을 초과했습니다.'},status_code=413)(scope,receive,send)
+        received=0
+        async def limited():
+            nonlocal received
+            message=await receive()
+            received+=len(message.get('body',b''))
+            if received>self.limit: raise HTTPException(413,'업로드 크기 제한을 초과했습니다.')
+            return message
+        await self.app(scope,limited,send)
+
+
+def create_app(settings: Settings|None=None):
+    settings=settings or Settings()
+    settings.data_dir=settings.data_dir.resolve()
+    store=Store(settings.data_dir)
+    sessions=Sessions(settings.data_dir)
+    manager=JobManager(settings,store)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        if not settings.testing: manager.start()
+        try: yield
+        finally:
+            if not settings.testing: manager.stop()
+
+    app=FastAPI(title='PDF Review Memo',version='0.1.0',lifespan=lifespan,docs_url=None,redoc_url=None)
+    app.state.settings,app.state.store,app.state.manager=settings,store,manager
+    app.add_middleware(BodyLimit,limit=settings.max_upload_mb*1024**2+1024**2)
+
+    @app.middleware('http')
+    async def headers_and_origin(request,call_next):
+        if request.method in ('POST','PUT','PATCH','DELETE'):
+            origin=request.headers.get('origin')
+            if origin and urlsplit(origin).netloc!=request.headers.get('host'):
+                return JSONResponse({'detail':'다른 사이트에서 보낸 요청은 허용하지 않습니다.'},status_code=403)
+        response=await call_next(request)
+        response.headers['X-Content-Type-Options']='nosniff'
+        response.headers['Referrer-Policy']='same-origin'
+        response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+        if request.url.path.startswith('/api/'):
+            response.headers['Cache-Control']='no-store'
+        return response
+
+    def owner(request: Request):
+        value=sessions.owner(request.cookies.get(COOKIE))
+        if not value: raise HTTPException(401,'로그인이 필요합니다.')
+        return value
+
+    def owned(job_id,who):
+        try: store.directory(job_id)
+        except ValueError: raise HTTPException(404,'작업을 찾을 수 없습니다.')
+        job=store.get(job_id,who)
+        if not job: raise HTTPException(404,'작업을 찾을 수 없습니다.')
+        return job
+
+    def detail(job,include_result=True):
+        value=dict(job)
+        value.pop('owner',None)
+        value.pop('cancel',None)
+        path=store.directory(job['id'])/'result.json'
+        if include_result and job['status'] in ('done','partial') and path.is_file():
+            report=json.loads(path.read_text('utf-8'))
+            value['result']={key:report[key] for key in ('warnings','scope_notes','coverage','llm','findings','pages','layout')}
+            value['result']['numeric_context']=report.get('numeric_context',[])
+        return value
+
+    @app.get('/')
+    def index(): return FileResponse(STATIC/'index.html')
+
+    @app.get('/api/health')
+    def health():
+        return {'status':'ok','converter_available': bool(settings.converter_command) if settings.converter=='command' else bool(shutil.which(settings.soffice_binary))}
+
+    @app.get('/api/config')
+    def config(request: Request):
+        return settings.public()|{'authenticated':bool(sessions.owner(request.cookies.get(COOKIE)))}
+
+    @app.post('/api/session')
+    def login(request: Request,data: dict=Body(default={})):
+        if settings.app_password:
+            password=str(data.get('password',''))
+            if not secrets.compare_digest(password,settings.app_password): raise HTTPException(401,'접근 비밀번호가 맞지 않습니다.')
+        elif not settings.testing:
+            try: local=ipaddress.ip_address(request.client.host).is_loopback
+            except ValueError: local=False
+            if not local: raise HTTPException(403,'외부 접속에는 APP_PASSWORD 설정이 필요합니다.')
+        token=sessions.issue(sessions.owner(request.cookies.get(COOKIE)))
+        response=JSONResponse({'ok':True})
+        response.set_cookie(COOKIE,token,max_age=604800,httponly=True,samesite='strict',secure=settings.cookie_secure)
+        return response
+
+    @app.delete('/api/session')
+    def logout():
+        response=JSONResponse({'ok':True})
+        response.delete_cookie(COOKIE)
+        return response
+
+    @app.get('/api/models')
+    async def model_list(who=Depends(owner)):
+        return await run_in_threadpool(models,settings)
+
+    @app.get('/api/jobs')
+    def job_list(who=Depends(owner)): return [detail(j,False) for j in store.list(who)]
+
+    @app.post('/api/jobs',status_code=202)
+    async def upload(file: UploadFile=File(...),options: str=Form('{}'),who=Depends(owner)):
+        filename=(file.filename or '').replace('\\','/').rsplit('/',1)[-1]
+        if Path(filename).suffix.lower() not in ('.hwp','.hwpx') or len(filename)>180 or any(ord(c)<32 for c in filename):
+            raise HTTPException(400,'HWP 또는 HWPX 파일을 선택하세요.')
+        defaults={'model':settings.llm_model,'backend':settings.llm_backend,'think':settings.llm_think,
+                  'keep_medium':settings.keep_medium,'chunk_lines':settings.chunk_lines}
+        try:
+            parsed=json.loads(options)
+            if not isinstance(parsed,dict): raise ValueError()
+            selected=ReviewOptions(**(defaults|parsed))
+        except (ValueError,ValidationError): raise HTTPException(422,'검토 설정 형식을 확인하세요.')
+        job_id=uuid.uuid4().hex
+        directory=store.directory(job_id)
+        directory.mkdir()
+        target=directory/'upload.bin'
+        try:
+            size=0
+            with target.open('wb') as stream:
+                while chunk:=await file.read(1024**2):
+                    size+=len(chunk)
+                    if size>settings.max_upload_mb*1024**2: raise HTTPException(413,'업로드 크기 제한을 초과했습니다.')
+                    stream.write(chunk)
+            kind=await run_in_threadpool(inspect_upload,target,settings)
+            target.replace(directory/('source.'+kind))
+            store.create(job_id,who,filename,kind,selected.model_dump(),settings.max_queue)
+        except (DocumentError,ValueError) as exc:
+            shutil.rmtree(directory)
+            raise HTTPException(400,str(exc))
+        except Exception:
+            shutil.rmtree(directory)
+            raise
+        finally: await file.close()
+        return detail(store.get(job_id,who))
+
+    @app.get('/api/jobs/{job_id}')
+    def get_job(job_id: str,who=Depends(owner)): return detail(owned(job_id,who))
+
+    @app.post('/api/jobs/{job_id}/cancel')
+    def cancel(job_id: str,who=Depends(owner)):
+        job=owned(job_id,who)
+        if job['status'] not in TERMINAL:
+            store.update(job_id,cancel=1,status='cancelled' if job['status']=='queued' else 'cancelling',message='취소 처리 중')
+        return detail(store.get(job_id,who))
+
+    @app.post('/api/jobs/{job_id}/retry')
+    def retry(job_id: str,who=Depends(owner)):
+        job=owned(job_id,who)
+        if job['status'] not in TERMINAL: raise HTTPException(409,'실행 중인 작업입니다.')
+        store.update(job_id,status='queued',stage='queued',message='저장된 유효 응답을 활용해 다시 검토합니다.',progress=0,cancel=0,error='')
+        return detail(store.get(job_id,who))
+
+    @app.delete('/api/jobs/{job_id}')
+    def delete(job_id: str,who=Depends(owner)):
+        job=owned(job_id,who)
+        if job['status'] not in TERMINAL: raise HTTPException(409,'먼저 작업을 취소하세요.')
+        shutil.rmtree(store.directory(job_id))
+        store.delete(job_id)
+        return {'ok':True}
+
+    @app.get('/api/jobs/{job_id}/files/{kind}')
+    def download(job_id: str,kind: str,who=Depends(owner)):
+        job=owned(job_id,who)
+        if job['status'] not in ('done','partial'): raise HTTPException(409,'결과가 아직 준비되지 않았습니다.')
+        choices={'pdf':('review.pdf','application/pdf','_검토메모.pdf'),
+                 'json':('result.json','application/json','_검토근거.json'),
+                 'original':('work/source.pdf','application/pdf','_변환본.pdf')}
+        if kind not in choices: raise HTTPException(404)
+        name,mime,suffix=choices[kind]
+        path=store.directory(job_id)/name
+        if not path.is_file(): raise HTTPException(404)
+        return FileResponse(path,media_type=mime,filename=Path(job['filename']).stem+suffix)
+
+    @app.get('/api/jobs/{job_id}/pages/{page}.png')
+    def page_image(job_id: str,page: int,who=Depends(owner)):
+        job=owned(job_id,who)
+        if job['status'] not in ('done','partial') or not 1<=page<=settings.max_pages: raise HTTPException(404)
+        path=store.directory(job_id)/'pages'/f'{page}.png'
+        if not path.is_file(): raise HTTPException(404)
+        return FileResponse(path,media_type='image/png')
+
+    app.mount('/static',StaticFiles(directory=STATIC),name='static')
+    return app
+
+
+# Use --factory app.main:create_app. This module does not start workers on import.
