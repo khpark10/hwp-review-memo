@@ -208,3 +208,23 @@ def test_subtotals_first_grand_total_last_mixed_layout():
           ['운영비','소계','140'],[None,'임차료','80'],[None,'수용비','60'],['총계',None,'200']]
     candidates,audit=run_table(make_table(rows,spans={(1,0):(3,1),(4,0):(3,1),(7,0):(1,2)}))
     assert not candidates and audit['summary']['pass']==3,audit
+
+
+def dash_diff_table(a_now='8'):
+    rows=[['구분',None,'27년(A)','26년(B)','증감(A-B)'],['소계',None,'18','10','8'],
+          ['','가사업',a_now,'8','-'],[None,'나사업','10','2','8']]
+    return make_table(rows,unit='억원',spans={(0,0):(1,2),(1,0):(1,2),(2,0):(2,1)})
+
+
+def test_dash_in_difference_is_zero_only_when_row_proves_it():
+    candidates,audit=run_table(dash_diff_table())
+    assert not candidates and audit['summary']['tables_partial']==0,audit
+    sub=next(r for r in audit['relations'] if r['target_cell_id']=='t.r1.c4')
+    assert sub['state']=='pass' and sub['dash_as_zero']==['t.r2.c4']
+
+
+def test_dash_in_difference_stays_unresolved_when_row_differs():
+    rows=dash_diff_table('9')
+    candidates,audit=run_table(rows)
+    assert audit['summary']['tables_partial']==1 and audit['summary']['unsupported']>=1
+    assert not any(r.get('dash_as_zero') for r in audit['relations'])

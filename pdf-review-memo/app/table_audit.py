@@ -11,6 +11,7 @@ TOKEN=re.compile(rf'^\s*([+\-△▲−]?\s*(?:\d{{1,3}}(?:,\d{{3}})+|\d+)(?:\.\d
 TOTAL={'계','합계','총계','총합','총합계','총액','총사업비'}
 GRAND={'합계','총계','총합','총합계','총액','총사업비'}
 SUB={'소계','소합계'}
+DASHES=('-','—','―','–','－','−')
 
 
 def compact(value): return re.sub(r'\s+','','' if value is None else str(value))
@@ -68,6 +69,7 @@ class Table:
             if c['row_span']>2000 or c['col_span']>200: continue
             for r in range(c['row'],c['row']+c['row_span']):
                 for col in range(c['col'],c['col']+c['col_span']): self.grid[r,col]=c
+        self.proven_zero=set()
         self.order=sorted(self.rows)
         self.labels={r:' / '.join(c['text'].strip() for _,c in sorted(row.items()) if c['text'].strip() and amount(c['text']) is None)
                      for r,row in self.rows.items()}
@@ -126,7 +128,9 @@ class Table:
 
     def parse(self,cell,fallback=''):
         if cell.get('equation'): return None
-        return amount(cell['text'],cell.get('_unit',self.unit_for(cell['col']) or fallback))
+        # 같은 행 계산으로 0임이 증명된 대시(증감 칸의 '-'인데 A와 B가 같음)만 0으로 읽는다
+        text='0' if cell.get('id') in self.proven_zero else cell['text']
+        return amount(text,cell.get('_unit',self.unit_for(cell['col']) or fallback))
 
     def owner(self,r,col): return self.grid.get((r,col))
 
@@ -198,6 +202,10 @@ def audit_tables(document):
                   'target_cell_id':target['id'],'component_cell_ids':[c['id'] for c in parts],
                   'target_original':target['text'],'components_original':[c['text'] for c in parts],
                   'basis':basis,'state':'unsupported'}
+        zeros=[c['id'] for c in [target]+parts if c['id'] in table.proven_zero]
+        if zeros:
+            relation['dash_as_zero']=zeros
+            relation['dash_basis']='증감 칸의 대시: 같은 행의 비교 금액이 같아(A−B=0) 0으로 확정'
         if target.get('_reference'): relation['reference_target']=True
         audit['relations'].append(relation)
         by_id[table.id]['relation_ids'].append(relation['id'])
@@ -266,6 +274,16 @@ def audit_tables(document):
         # 오는 예산서 표, '통합재정'처럼 '계' 글자 없는 묶음 행, 위/아래가 섞인 표를 모두 처리한다.
         regions={} if tree else table.summary_regions()
         if tree:
+            # 증감 칸의 대시는 같은 행의 A와 B가 같을 때만 0으로 확정한다(계산으로 증명되는 경우).
+            # 그 밖의 대시·공란은 기존 규칙대로 0으로 보지 않고 확인 대상으로 남긴다.
+            for spec in tree['diffs']:
+                for row in tree['rows']:
+                    target,left,right=(table.owner(row.idx,c) for c in (spec['col'],spec['a'],spec['b']))
+                    if not (target and left and right) or target['row']!=row.idx: continue
+                    if target['text'].strip() not in DASHES: continue
+                    x,y=table.parse(left),table.parse(right)
+                    if x and y and x.family==y.family and x.value==y.value:
+                        table.proven_zero.add(target['id'])
             where='합계 행 아래' if tree['layout']=='top' else '합계 행 위'
             for parent,kids in tree['pairs']:
                 r=parent.idx
