@@ -20,7 +20,7 @@
   "wheelhouse/cp315/pillow-13.0.0-cp315-cp315-win_amd64.whl": "d4737f50d23ddd11d6685faacbb9252887dde0bc7997127757247983d74399d6",
   "wheelhouse/cp315/pywin32-312-cp315-cp315-win_amd64.whl": "c2f03a0f73f804a13c2735b99392b0cd426bb4f2c4d0178e5ac966a0f21618d5",
   "wheelhouse/cp315/requirements.txt": "2755d68f094355e39641dd8aa25737fe67fcc7f757d15ae6fdbf0849c4c2e568",
-  "hwp-review-memo/SKILL.md": "9292ce94982f4a13de3c8a3ff65cf4e6c25ec9ec468331868a71a30903746650",
+  "hwp-review-memo/SKILL.md": "e80b9394666f35846e65b55c52e82520c648d38cf995ba9b73ceb8b02df85376",
   "hwp-review-memo/requirements.txt": "113fd75b748225484c97d1df0a4043c5bf92dfec411d8bfcb65d65004df22019",
   "hwp-review-memo/agents/openai.yaml": "2c18ea2363c30943b426a1375e24d792ee9fc6beabc09c45aad59a58dfd6df0c",
   "hwp-review-memo/references/offline-install.md": "277bf7da3c401b993ef2cf1be8f09d4ea789ac29baa6f09745630cd7333b8860",
@@ -28,13 +28,14 @@
   "hwp-review-memo/scripts/dump_para.py": "2801a3aac41ce9828619ed9c2b27bc75e2d4476cb08fc7ada540438de4ed29b8",
   "hwp-review-memo/scripts/extract.py": "52f2a0ce9d90d2ce18626ef5a674481378fd9ad7631f6dd03ffa0ba62824f842",
   "hwp-review-memo/scripts/hwp_core.py": "40dfbf116cef2a06c314cf8da644e7a5b882f090a80dcb5da73c57c585284db4",
-  "hwp-review-memo/scripts/hwpx_doc.py": "cc0f3c17d0a69f5bb5a539e3b4c7517fb3586703a30203cbc72785c3a3fe039d",
+  "hwp-review-memo/scripts/hwpx_doc.py": "f335b27364ec7988922433adb017bde44e455a23161f9b44e50d3df8d9321943",
   "hwp-review-memo/scripts/insert_memo.py": "cc0872542b36708f1d8140482df082f0042244ae08831124093b9ff880e31f3f",
   "hwp-review-memo/scripts/report_hwp.py": "f74c83b132747a876b03284e93234aa8e55bde1753983c265ffe719f31af5bd3",
   "hwp-review-memo/scripts/run_review.py": "886c3b7a7c48a221a17b8ef5eb97e35a230263b87310bc60748f71563983837a",
-  "hwp-review-memo/CHANGELOG.md": "e48f6872514242f9de4b0fb6097ff484879bfc445ee9f6617e5ce3ebb7f325fc",
+  "hwp-review-memo/CHANGELOG.md": "aab04be4fb575393d1c57e9e810564b2ddabb89108e9af440dfdc015cc8d37cd",
   "hwp-review-memo/references/checklist-grant-application.md": "1facedf41082871dc03600334ade4cd651d123968398e22192207442a7ab169f",
   "hwp-review-memo/scripts/batch_apply.py": "cc800acf8228b51ffe5834e03b0d5c33de5677e224fdcb74a45458827edb428d",
-  "hwp-review-memo/scripts/check_numbers.py": "c3a26d5bd765d8caad2bfe54b604b9f5d4d1a2e403a1945d91f3a88caec1b30c",
-  "hwp-review-memo/scripts/find_anchor.py": "e9a448d9bd2e17e4900663376d2d026581dd11529f804eaee8a0e4be17641264"
+  "hwp-review-memo/scripts/check_numbers.py": "7fcc5672ae29cbde1d7967ed837c341bd4cf6dabadb518b48f37a20c6cda8bc6",
+  "hwp-review-memo/scripts/find_anchor.py": "e9a448d9bd2e17e4900663376d2d026581dd11529f804eaee8a0e4be17641264",
+  "hwp-review-memo/scripts/table_tree.py": "d1eadd7a83060c849253a6d60a3feccea217b6a6fdf229660a7c3d7882328763"
 }
