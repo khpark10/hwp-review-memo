@@ -30,6 +30,15 @@ need_docker() {
     docker info >/dev/null 2>&1 || die "Docker 데몬에 연결할 수 없습니다."
 }
 
+build_info() {
+    # 화면 맨 아래 버전 표시용(커밋·커밋 시각·빌드 시각). git이 없으면 건너뛴다.
+    if rev=$(git rev-parse --short HEAD 2>/dev/null); then
+        [ -n "$(git status --porcelain -- . 2>/dev/null)" ] && rev="$rev-dirty"
+        export SOURCE_REVISION="$rev" SOURCE_DATE="$(git log -1 --format=%cI)"
+    fi
+    export BUILD_TIME="$(date -Iseconds)"
+}
+
 show_status() {
     echo
     echo "── PDF Review Memo ──────────────────────"
@@ -46,12 +55,14 @@ show_status() {
 case "${1:-start}" in
     start|rebuild)
         need_docker
+        build_info
         echo "오프라인 재빌드(기존 이미지 레이어 + 코드만 교체)"
         docker compose "${OFFLINE[@]}" up -d --build --wait --wait-timeout 300
         show_status
         ;;
     build-full)
         need_docker
+        build_info
         echo "전체 빌드(인터넷 필요: apt, LibreOffice, H2Orestart)"
         docker compose "${FULL[@]}" up -d --build --wait --wait-timeout 900
         show_status

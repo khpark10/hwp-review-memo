@@ -4,7 +4,12 @@
 FROM pdf-review-memo:local
 
 ARG SOURCE_REVISION=offline
-LABEL org.opencontainers.image.revision="${SOURCE_REVISION}"
+ARG SOURCE_DATE=
+ARG BUILD_TIME=
+LABEL org.opencontainers.image.revision="${SOURCE_REVISION}" \
+      org.opencontainers.image.created="${BUILD_TIME}"
+# 화면 맨 아래 버전 표시용. 바탕 이미지의 값을 이 빌드의 값으로 덮어쓴다.
+ENV APP_SOURCE_REVISION=${SOURCE_REVISION} APP_SOURCE_DATE=${SOURCE_DATE} APP_BUILD_TIME=${BUILD_TIME}
 
 # 스크립트가 site-packages의 옛 app 사본이 아니라 /app/app을 쓰도록 한다.
 ENV PYTHONPATH=/app APP_DEFAULT_PASSWORD=1q2w3e4r

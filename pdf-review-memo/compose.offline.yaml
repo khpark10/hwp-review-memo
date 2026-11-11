@@ -7,3 +7,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.offline
+      args:
+        SOURCE_REVISION: ${SOURCE_REVISION:-offline}
+        SOURCE_DATE: ${SOURCE_DATE:-}
+        BUILD_TIME: ${BUILD_TIME:-}

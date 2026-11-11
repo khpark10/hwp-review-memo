@@ -18,6 +18,7 @@ from .config import LLMConnection, LLMPreferences, ReviewOptions, Settings
 from . import connections
 from .documents import DocumentError, inspect_upload
 from .events import read_events, summarize
+from .version import version_info
 from .llm import models
 from .manager import JobManager
 from .store import TERMINAL, Store
@@ -128,6 +129,11 @@ def create_app(settings: Settings|None=None):
             except Exception: available=False
         else: available=bool(shutil.which(settings.soffice_binary))
         return {'status':'ok','converter':settings.converter,'converter_available':available}
+
+    @app.get('/api/version')
+    def app_version():
+        # 로그인 전에도 화면 맨 아래에 어떤 코드로 돌고 있는지 보여 준다(비밀 정보 없음)
+        return version_info()
 
     @app.get('/api/config')
     def config(request: Request):

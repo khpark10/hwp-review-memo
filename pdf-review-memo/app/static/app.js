@@ -143,6 +143,23 @@ $('cancel').addEventListener('click',async()=>{try{job=await api(`/api/jobs/${jo
 $('retry').addEventListener('click',async()=>{try{await api(`/api/jobs/${job.id}/retry`,{method:'POST'});await openJob(job.id)}catch(error){toast(error.message)}});
 $('delete').addEventListener('click',async()=>{if(!confirm('업로드한 문서와 검토 결과를 삭제할까요?'))return;try{await api(`/api/jobs/${job.id}`,{method:'DELETE'});$('back').click()}catch(error){toast(error.message)}});
 initialize().catch(error=>toast(error.message));
+showVersion();
+
+// 화면 맨 아래: 어떤 코드(커밋)로, 언제 만든 이미지로 돌고 있는지
+async function showVersion(){
+  let v;
+  try{const response=await fetch('/api/version',{credentials:'same-origin'});if(!response.ok)return;v=await response.json()}catch{return}
+  const when=value=>{const d=new Date(value);if(!value||isNaN(d))return '';const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`};
+  const parts=[`v${v.version}`];
+  if(v.revision)parts.push(v.revision+(v.dirty?' +수정':''));
+  if(when(v.commit_date))parts.push(`커밋 ${when(v.commit_date)}`);
+  if(when(v.build_time))parts.push(`빌드 ${when(v.build_time)}`);
+  if(!v.revision)parts.push('개발본(커밋 정보 없음)');
+  $('app-version').textContent=parts.join(' · ');
+  $('app-version').title=[`버전 ${v.version}`,v.revision&&`커밋 ${v.revision}${v.dirty?' (커밋하지 않은 수정 포함)':''}`,
+    v.commit_date&&`커밋 시각 ${v.commit_date}`,v.build_time&&`이미지 빌드 ${v.build_time}`,
+    `정보 출처: ${{image:'Docker 이미지',git:'저장소(git)',unknown:'없음'}[v.source]||v.source}`].filter(Boolean).join('\n');
+}
 
 function renderNumericHistory(){const coverage=job.result.coverage;const audit=coverage.table_audit||{};const logs=job.result.numeric_context||[];$('numeric-summary').textContent=`수치 검산 · 표 ${audit.tables||0}개, 표 합계 관계 ${audit.relations||0}건 · LLM 문맥 판정 ${logs.length}건`;$('numeric-context-list').replaceChildren();const summary=node('p','muted',`일치 ${audit.pass||0}건 · 차이 ${audit.mismatch||0}건 · 미확정 ${audit.unsupported||0}건 · 문맥으로 설명된 차이 ${audit.context_explained||0}건. 셀별 계산 근거와 전체 이력은 JSON에 포함됩니다.`);$('numeric-context-list').append(summary);const actions={confirm_existing:'기존 검산 관계 확인',use_relation:'계산 관계 해석',rounding_explained:'반올림 근거 확인',not_comparable:'비교 대상 아님',needs_author:'추가 확인 필요'};for(const log of logs){const item=node('div','numeric-decision');const d=log.decision;item.append(node('strong','',d?actions[d.decision]:'문맥 판정 미완료'),node('p','',d?d.explanation:log.error));if(d&&d.evidence_quote)item.append(node('blockquote','',d.evidence_quote));$('numeric-context-list').append(item)}}
 

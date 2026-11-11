@@ -40,6 +40,19 @@ function Invoke-Compose {
     if ($LASTEXITCODE -ne 0) { throw "docker compose 실패 (exit $LASTEXITCODE)" }
 }
 
+# 화면 맨 아래 버전 표시용 빌드 정보(커밋·커밋 시각·빌드 시각). git이 없으면 건너뛴다.
+function Set-BuildInfo {
+    try {
+        $rev = (& git rev-parse --short HEAD 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $rev) {
+            if (& git status --porcelain -- . 2>$null) { $rev = "$rev-dirty" }
+            $env:SOURCE_REVISION = $rev
+            $env:SOURCE_DATE = (& git log -1 --format=%cI 2>$null)
+        }
+    } catch { }
+    $env:BUILD_TIME = (Get-Date -Format o)
+}
+
 function Show-Status {
     Write-Host ''
     Write-Host '── PDF Review Memo ──────────────────────' -ForegroundColor Cyan
@@ -57,6 +70,7 @@ function Show-Status {
 
 switch ($Action) {
     'start' {
+        Set-BuildInfo
         Invoke-Compose -Arguments ($ComposeOffline + @('up', '-d', '--build', '--wait', '--wait-timeout', '300'))
         Show-Status
     }
@@ -71,11 +85,13 @@ switch ($Action) {
         Show-Status
     }
     'rebuild' {
+        Set-BuildInfo
         Write-Host '오프라인 재빌드(기존 이미지 레이어 + 코드만 교체)' -ForegroundColor Cyan
         Invoke-Compose -Arguments ($ComposeOffline + @('up', '-d', '--build', '--wait', '--wait-timeout', '300'))
         Show-Status
     }
     'build-full' {
+        Set-BuildInfo
         Write-Host '전체 빌드(인터넷 필요: apt, LibreOffice, H2Orestart)' -ForegroundColor Cyan
         Invoke-Compose -Arguments ($ComposeFull + @('up', '-d', '--build', '--wait', '--wait-timeout', '900'))
         Show-Status

@@ -14,10 +14,6 @@ WORKDIR /app
 # PYTHONPATH: scripts under /app/scripts must import /app/app, not an older site-packages copy.
 # APP_DEFAULT_PASSWORD: initial access password when APP_PASSWORD is blank; change it in the web UI.
 ENV PYTHONPATH=/app APP_DEFAULT_PASSWORD=1q2w3e4r
-ARG SOURCE_REVISION=unknown
-LABEL org.opencontainers.image.source="https://github.com/khpark10/hwp-review-memo" \
-      org.opencontainers.image.title="PDF Review Memo" \
-      org.opencontainers.image.revision="${SOURCE_REVISION}"
 COPY pyproject.toml requirements.lock ./
 RUN pip install -r requirements.lock
 COPY app ./app
@@ -26,6 +22,17 @@ COPY examples ./examples
 COPY README.md THIRD_PARTY.md .env.example ./
 RUN pip install --no-deps . && useradd --uid 10001 --create-home review \
     && mkdir -p /app/data && chown -R review:review /app/data
+# 화면 맨 아래 버전 표시용(커밋·커밋 시각·빌드 시각). 값이 빌드마다 바뀌므로 무거운 층 뒤에 둔다.
+#   docker build --build-arg SOURCE_REVISION=$(git rev-parse --short HEAD) \
+#     --build-arg SOURCE_DATE=$(git log -1 --format=%cI) --build-arg BUILD_TIME=$(date -Iseconds) .
+ARG SOURCE_REVISION=unknown
+ARG SOURCE_DATE=
+ARG BUILD_TIME=
+LABEL org.opencontainers.image.source="https://github.com/khpark10/hwp-review-memo" \
+      org.opencontainers.image.title="PDF Review Memo" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
+      org.opencontainers.image.created="${BUILD_TIME}"
+ENV APP_SOURCE_REVISION=${SOURCE_REVISION} APP_SOURCE_DATE=${SOURCE_DATE} APP_BUILD_TIME=${BUILD_TIME}
 USER review
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=3)"

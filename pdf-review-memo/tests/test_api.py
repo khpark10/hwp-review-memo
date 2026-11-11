@@ -284,3 +284,18 @@ def test_offline_model_never_reports_review_complete(tmp_path):
         assert detail['status']=='partial'
         assert detail['result']['coverage']['text_completed']==0
         assert client.get('/api/jobs/'+job['id']+'/files/pdf').status_code==200
+
+
+def test_version_endpoint_public_and_uses_image_build_info(tmp_path,monkeypatch):
+    from app import version
+    monkeypatch.setenv('APP_SOURCE_REVISION','abc1234-dirty')
+    monkeypatch.setenv('APP_SOURCE_DATE','2026-11-11T16:19:47+09:00')
+    monkeypatch.setenv('APP_BUILD_TIME','2026-11-11T17:00:00+09:00')
+    version.version_info.cache_clear()
+    try:
+        with TestClient(create_app(settings_for(tmp_path,app_password='secret-pass'))) as client:
+            data=client.get('/api/version').json()   # 로그인 전에도 보인다
+    finally:
+        version.version_info.cache_clear()
+    assert data['revision']=='abc1234' and data['dirty'] is True and data['source']=='image'
+    assert data['commit_date'].startswith('2026-11-11') and data['build_time'].startswith('2026-11-11T17')

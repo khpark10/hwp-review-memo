@@ -5,3 +5,7 @@ services:
     build:
       context: .
       target: runtime
+      args:
+        SOURCE_REVISION: ${SOURCE_REVISION:-unknown}
+        SOURCE_DATE: ${SOURCE_DATE:-}
+        BUILD_TIME: ${BUILD_TIME:-}
