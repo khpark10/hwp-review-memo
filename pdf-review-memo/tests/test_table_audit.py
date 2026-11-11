@@ -160,3 +160,51 @@ def test_nested_ambiguous_amounts_are_explicitly_unresolved():
                      parent_table_id='outer',parent_cell_id='outer.r1.c3')
     candidates,audit=audit_tables(ReviewDocument(['사업가 | 100 | 90','합계 | 100'],'hwpx',tables=[parent,child]))
     assert audit['summary']['tables_partial']==1 and any('대응' in c['fact'] for c in candidates)
+
+
+# ── 합계가 내역 위에 오는 예산서 표(총계 → 묶음 행 → 내역 → 소계 → 내역) ──
+TOP_ROWS=[['구 분',None,'27년(A)','26년(B)','증감(A-B)'],
+          ['총 계',None,'4,214','3,520','694'],
+          ['통합재정',None,'3,311','2,808','503'],
+          ['','TOTA','2,450','2,797','△347'],
+          [None,'KKK','861','11','850'],
+          ['소계',None,'476','303','173'],
+          ['','AAA','105','37','68'],
+          [None,'BBB','371','266','105'],
+          ['소계',None,'427','409','18'],
+          ['','JJJ','427','409','18']]
+TOP_SPANS={(0,0):(1,2),(1,0):(1,2),(2,0):(1,2),(3,0):(2,1),(5,0):(1,2),(6,0):(2,1),(8,0):(1,2),(9,0):(1,1)}
+
+
+def top_table(changes=None):
+    rows=[list(r) for r in TOP_ROWS]
+    for (r,c),v in (changes or {}).items(): rows[r][c]=v
+    return make_table(rows,unit='억원',spans=TOP_SPANS)
+
+
+def test_totals_above_details_with_group_row_pass():
+    candidates,audit=run_table(top_table())
+    assert not candidates and audit['summary']['mismatch']==0,audit
+    grand=next(r for r in audit['relations'] if r['target_cell_id']=='t.r1.c2')
+    assert grand['component_cell_ids']==['t.r2.c2','t.r5.c2','t.r8.c2']
+    group=next(r for r in audit['relations'] if r['target_cell_id']=='t.r2.c2')
+    assert group['kind']=='묶음 행 검산' and group['component_cell_ids']==['t.r3.c2','t.r4.c2']
+
+
+def test_totals_above_details_group_row_component_error():
+    candidates,audit=run_table(top_table({(3,2):'2,540'}))
+    bad={r['target_cell_id'] for r in audit['relations'] if r['state']=='mismatch'}
+    assert bad=={'t.r2.c2','t.r3.c4'},bad
+
+
+def test_difference_column_checked_per_row():
+    candidates,audit=run_table(top_table({(6,4):'86',(5,4):'191',(1,4):'712'}))
+    bad={r['target_cell_id'] for r in audit['relations'] if r['state']=='mismatch'}
+    assert bad=={'t.r1.c4','t.r5.c4','t.r6.c4'},bad
+
+
+def test_subtotals_first_grand_total_last_mixed_layout():
+    rows=[['구분','항목','금액'],['인건비','소계','60'],[None,'급여','40'],[None,'수당','20'],
+          ['운영비','소계','140'],[None,'임차료','80'],[None,'수용비','60'],['총계',None,'200']]
+    candidates,audit=run_table(make_table(rows,spans={(1,0):(3,1),(4,0):(3,1),(7,0):(1,2)}))
+    assert not candidates and audit['summary']['pass']==3,audit

@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 import re
 
+from .legacy import table_tree
+
 MONEY={'원':Decimal(1),'천원':Decimal(1000),'만원':Decimal(10000),'백만원':Decimal(1000000),'백만':Decimal(1000000),'억원':Decimal(100000000)}
 UNITS=r'백만원|억원|백만|천원|만원|원|개소|세대|㎡|m²|명|회|개|건|대|톤|km|m|%'
 TOKEN=re.compile(rf'^\s*([+\-△▲−]?\s*(?:\d{{1,3}}(?:,\d{{3}})+|\d+)(?:\.\d+)?)\s*({UNITS})?\s*$')
@@ -85,6 +87,33 @@ class Table:
         self.markers={r:next((compact(c['text']) for c in self.rows[r].values() if compact(c['text']) in TOTAL|SUB),'')
                       for r in self.data_rows}
         self.total_rows=[r for r in self.data_rows if self.markers[r]]
+
+    def text_grid(self):
+        """full.txt와 같은 격자(병합은 ←/↑). 행 번호 = 표의 행 번호."""
+        if not self.order: return []
+        ncol=max(c['col']+c['col_span'] for c in self.cells)
+        out=[]
+        for r in range(self.order[-1]+1):
+            row=[]
+            for col in range(ncol):
+                cell=self.grid.get((r,col))
+                row.append('' if cell is None else cell['text'] if (cell['row'],cell['col'])==(r,col)
+                           else '↑' if cell['row']<r else '←')
+            out.append(row)
+        return out
+
+    def hierarchy(self):
+        """라벨 칸 위치(깊이)로 판별한 합계 구조. 판별할 수 없으면 None."""
+        def display(text):
+            parsed=amount(text)
+            return float(parsed.value/parsed.scale) if parsed else None
+        head=(len(self.headers) if self.headers and self.order[0]==0 and self.headers==self.order[:len(self.headers)]
+              else None)
+        try:
+            tree=table_tree.analyze(self.text_grid(),num=display,head=head)
+        except Exception:
+            return None
+        return tree if tree and tree['pairs'] else None
 
     def separator(self,r):
         row=list(self.rows[r].values())
@@ -184,7 +213,13 @@ def audit_tables(document):
             relation['reason']=reason
             unresolved(table,reason,target)
             return
-        if operation in ('percent','growth'):
+        if operation=='difference':
+            if len(parsed)!=2:
+                relation['reason']='증감의 비교 금액 두 개를 확인할 수 없습니다.'
+                unresolved(table,relation['reason'],target)
+                return
+            expected=parsed[0].value-parsed[1].value
+        elif operation in ('percent','growth'):
             if len(parsed)!=2 or parsed[1].value==0:
                 relation['reason']='비율의 분모가 0이거나 비교 금액을 확인할 수 없습니다.'
                 unresolved(table,relation['reason'],target)
@@ -192,7 +227,7 @@ def audit_tables(document):
             numerator=parsed[0].value-(parsed[1].value if operation=='growth' else 0)
             expected=numerator/parsed[1].value*100
             if actual: expected=expected.quantize(actual.quantum,rounding=ROUND_HALF_UP)
-        else: expected=sum((v.value for v in parsed),Decimal(0))
+        if operation=='sum': expected=sum((v.value for v in parsed),Decimal(0))
         scale=actual.scale if actual else parsed[0].scale
         unit=actual.unit if actual else parsed[0].unit
         relation.update({'calculated':str(expected),'reported':str(actual.value) if actual else None,
@@ -226,7 +261,36 @@ def audit_tables(document):
                 'numeric_cells':sum(amount(c['text']) is not None for c in table.cells),
                 'total_rows':table.total_rows,'unresolved':[],'cells':table.cells,'status':'not_applicable'}
         audit['tables'].append(report);by_id[table.id]=report
-        regions=table.summary_regions()
+        tree=table.hierarchy()
+        # 라벨 칸 위치(깊이)로 계층을 판별할 수 있으면 그 구조로 검산한다. 총계·소계가 내역 위에
+        # 오는 예산서 표, '통합재정'처럼 '계' 글자 없는 묶음 행, 위/아래가 섞인 표를 모두 처리한다.
+        regions={} if tree else table.summary_regions()
+        if tree:
+            where='합계 행 아래' if tree['layout']=='top' else '합계 행 위'
+            for parent,kids in tree['pairs']:
+                r=parent.idx
+                marker=table.markers.get(r,'')
+                kind='소계 검산' if marker in SUB else '합계 행 검산' if marker else '묶음 행 검산'
+                basis=f'라벨 칸 위치로 판별한 하위 {len(kids)}행({where})'
+                for col in tree['cols']:
+                    target=table.owner(r,col)
+                    if not target or target['row']!=r or target['col']!=col: continue
+                    if amount(target['text']) is None and target['text'].strip(): continue
+                    parts=[table.owner(k.idx,col) for k in kids]
+                    parts=[c for c in parts if c]
+                    if not parts or all(not c['text'].strip() for c in parts) and not target['text'].strip(): continue
+                    register(table,kind,target,parts,basis)
+            for spec in tree['diffs']:
+                col,a,b=spec['col'],spec['a'],spec['b']
+                for row in tree['rows']:
+                    target,left,right=(table.owner(row.idx,c) for c in (col,a,b))
+                    if not (target and left and right) or target['row']!=row.idx: continue
+                    if not spec['signed']:
+                        t,x,y=(table.parse(c) for c in (target,left,right))
+                        if t and x and y and abs(t.value-(y.value-x.value))<abs(t.value-(x.value-y.value)):
+                            left,right=right,left
+                    register(table,'증감 검산',target,[left,right],
+                             '머리글의 (A−B)' if spec['signed'] else '증감 열 왼쪽 두 열의 차',operation='difference')
         # Vertical totals: collapse child subgroups to their subtotal cells, avoiding double-counting.
         for r,(start,end,basis) in regions.items():
             for col,target in table.rows[r].items():
