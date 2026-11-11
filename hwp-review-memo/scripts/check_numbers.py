@@ -21,6 +21,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+try:
+    import table_tree           # 라벨 칸 위치로 합계 구조(위/아래 합계) 판별
+except ImportError:
+    table_tree = None
+
 NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
 UNIT = r"백만원|백만|천원|만원|원|%"
 OP = r"[×xX*✕]"
@@ -367,6 +372,7 @@ def check_table_sums(lines):
             for j, c in enumerate(cells):
                 hdr_text[j] = hdr_text.get(j, "") + norm(c)
         # 1) 세로: 계·소계 행 = 바로 아래 하위 행들의 합
+        vert = []
         for i, (no, cells) in enumerate(rows):
             rank, lk = _row_rank(cells)
             if rank is None or not _has_num(cells, lk + 1):
@@ -422,7 +428,37 @@ def check_table_sums(lines):
                     continue
                 if t and round(s / t) >= 2 and abs(s / t - round(s / t)) < 0.01:
                     continue       # 대분류·중분류·세부가 모두 더해진 것
-                out.append((no, f"'{cells[lk]}' 행 {j + 1}열: 적힌 값 {t:,.{dec}f} / 아래 {len(nums)}행 합 {s:,.{dec}f} (차 {t - s:,.{dec}f})"))
+                vert.append((no, j, f"'{cells[lk]}' 행 {j + 1}열: 적힌 값 {t:,.{dec}f} / 아래 {len(nums)}행 합 {s:,.{dec}f} (차 {t - s:,.{dec}f})"))
+        # 1-2) 라벨 칸 위치(깊이)로 판별한 합계 구조로 다시 본다. 합계가 내역 위/아래 어디에
+        #      오든, '통합재정'처럼 '계' 글자 없는 묶음 행이든 같은 방식으로 점검하고,
+        #      이 구조로 맞는 것이 확인된 칸의 후보(엉뚱한 행과 맞춘 것)는 지운다.
+        verified, seen_cells = set(), set()
+        try:
+            tree = table_tree.analyze([c for _, c in rows]) if table_tree else None
+        except Exception as e:      # 판별 실패가 다른 점검을 막지 않게 한다
+            print(f"  (합계 구조 판별 실패, 줄 {rows[0][0]}: {e})", file=sys.stderr)
+            tree = None
+        if tree:
+            where = "내역 위 합계" if tree["layout"] == "top" else "내역 아래 합계"
+            for r, ks, res in tree["checks"]:
+                no = rows[r.idx][0]
+                for j, t, s, dec, good in res:
+                    if good:
+                        verified.add((no, j))
+                        continue
+                    seen_cells.add((no, j))
+                    rng = ",".join(str(rows[x.idx][0]) for x in ks) if len(ks) <= 4 else \
+                        f"{rows[ks[0].idx][0]}~{rows[ks[-1].idx][0]}"
+                    out.append((no, f"'{r.label}' 행 {j + 1}열: 적힌 값 {table_tree._fmt(t, dec)} / "
+                                    f"하위 {len(ks)}행(줄 {rng}) 합 {table_tree._fmt(s, dec)} "
+                                    f"(차 {table_tree._fmt(t - s, dec)}) [{where}]"))
+            for d in tree["diffs"]:
+                for r, v, want, dec in d["bad"]:
+                    how = f"{d['a'] + 1}열−{d['b'] + 1}열" if d["signed"] else f"{d['a'] + 1}열과 {d['b'] + 1}열의 차"
+                    out.append((rows[r.idx][0], f"'{r.label}' 행 {d['col'] + 1}열 '{d['name']}': 적힌 값 "
+                                f"{table_tree._fmt(v, dec)} / {how} {table_tree._fmt(want, dec)}"))
+        out.extend((no, msg) for no, j, msg in vert
+                   if (no, j) not in verified and (no, j) not in seen_cells)
         # 2) 가로: 머리글의 '계' 열 = 오른쪽에 이어진 항목 열의 합
         for i, (no, cells) in enumerate(rows):
             for j, c in enumerate(cells):
@@ -701,7 +737,7 @@ def main():
     print("\n## 재원계획표")
     for no, msg in check_finance(lines) or [(0, "(재원계획표 없음)")]:
         print(f"  {no:4d}행  {msg}")
-    print("\n## 일반 표 합계 (계·소계 행 ↔ 아래 행 합, '계' 열 ↔ 오른쪽 열 합 — 칸 안의 표 포함)")
+    print("\n## 일반 표 합계 (계·소계·묶음 행 ↔ 하위 행 합(합계가 위/아래 어디든), 증감 열 ↔ A−B, '계' 열 ↔ 오른쪽 열 합 — 칸 안의 표 포함)")
     for no, msg in check_table_sums(lines) or [(0, "(후보 없음)")]:
         print(f"  {no:4d}행  {msg}")
     print("\n## 비율·증감률 열 (금액에서 다시 계산)")

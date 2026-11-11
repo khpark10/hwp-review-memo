@@ -18,6 +18,14 @@ import zipfile
 
 from lxml import etree
 
+try:    # 표의 합계 구조 판별(같은 폴더). 없으면 full.txt에 '┆' 줄만 빠진다.
+    import table_tree
+except ImportError:
+    try:
+        from . import table_tree
+    except ImportError:
+        table_tree = None
+
 P = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 H = "{http://www.hancom.co.kr/hwpml/2011/head}"
 C = "{http://www.hancom.co.kr/hwpml/2011/core}"
@@ -581,6 +589,9 @@ def _table_lines(tbl, depth, where=None):
     lines = [f"{ind}┌표 {len(grid)}행x{ncol}열" + (f" ▦ {where}" if where else "")]
     lines += [ind + "│ " + " | ".join("" if c is None else c for c in row) for row in grid]
     lines.append(ind + "└")
+    if table_tree is not None:
+        # 어느 행이 어느 행들의 합인지(합계가 위/아래 어디에 오는 표인지)와 검산 결과
+        lines.extend(table_tree.describe(grid, ind))
     for r, c, inner in nested:
         for t in inner:
             lines.extend(_table_lines(t, depth + 1, f"바깥 표 {r}행 {c}열 칸 안"))
