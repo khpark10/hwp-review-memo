@@ -1,0 +1,5 @@
+# Keep the existing native Windows service on 8770 separate.
+services:
+  review:
+    ports: !override
+      - "127.0.0.1:8771:8765"

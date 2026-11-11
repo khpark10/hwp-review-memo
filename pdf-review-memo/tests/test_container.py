@@ -9,19 +9,25 @@ from app.config import Settings
 from app.main import create_app
 from app.worker import run
 
+from app.auth import DEFAULT_PASSWORD, AccessPassword
+
 ROOT=Path(__file__).resolve().parents[1]
-initialize=runpy.run_path(str(ROOT/'scripts/container_entrypoint.py'))['initialize_password']
 
 
-def test_container_password_is_persistent_and_not_hardcoded(tmp_path):
-    env={'DATA_DIR':str(tmp_path)}
-    assert initialize(env)
-    password=env['APP_PASSWORD']
-    assert len(password)>=24
-    again={'DATA_DIR':str(tmp_path)}
-    assert not initialize(again) and again['APP_PASSWORD']==password
-    explicit={'DATA_DIR':str(tmp_path/'other'),'APP_PASSWORD':'configured-by-admin'}
-    assert not initialize(explicit) and not (tmp_path/'other').exists()
+def test_password_scripts_show_initial_hide_changed_and_reset(tmp_path,monkeypatch,capsys):
+    monkeypatch.setenv('DATA_DIR',str(tmp_path))
+    monkeypatch.setenv('APP_PASSWORD','')
+    monkeypatch.setenv('APP_DEFAULT_PASSWORD',DEFAULT_PASSWORD)
+    show=lambda: (runpy.run_path(str(ROOT/'scripts/show_password.py')),capsys.readouterr().out)[1]
+    assert show().strip()==DEFAULT_PASSWORD
+    AccessPassword(tmp_path,DEFAULT_PASSWORD).change(DEFAULT_PASSWORD,'changed-secret')
+    output=show()
+    assert 'changed-secret' not in output and DEFAULT_PASSWORD not in output and 'reset_password.py' in output
+    runpy.run_path(str(ROOT/'scripts/reset_password.py'))
+    capsys.readouterr()
+    assert show().strip()==DEFAULT_PASSWORD
+    monkeypatch.setenv('APP_PASSWORD','configured-by-admin')
+    assert show().strip()=='configured-by-admin'
 
 
 @pytest.mark.skipif(os.environ.get('REAL_CONVERTER_TEST')!='1',reason='Requires the Linux image with LibreOffice + H2Orestart')

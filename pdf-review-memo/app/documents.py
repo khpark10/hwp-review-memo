@@ -47,11 +47,31 @@ def inspect_upload(path: Path, settings: Settings) -> str:
     return 'hwpx'
 
 
+def validate_pdf(output: Path, settings: Settings) -> None:
+    try:
+        with fitz.open(output) as doc:
+            if doc.needs_pass or not 1 <= len(doc) <= settings.max_pages:
+                raise DocumentError('암호가 있거나 페이지 수 제한을 초과한 PDF입니다.')
+            if not any(page.get_text().strip() for page in doc):
+                raise DocumentError('변환 PDF에서 텍스트를 읽을 수 없습니다. 이미지 전용 문서는 검토할 수 없습니다.')
+    except (fitz.FileDataError, RuntimeError) as exc:
+        raise DocumentError('유효한 PDF로 변환되지 않았습니다.') from exc
+
+
 def convert(source: Path, work: Path, settings: Settings) -> Path:
     work.mkdir(parents=True, exist_ok=True)
     output = work/'source.pdf'
     if output.exists():
         output.unlink()
+    if settings.converter == 'hwp-com':
+        from .hwp_com import ComError, convert as com_convert
+        try:
+            log = com_convert(source, output, work/'source.hwpx', settings.converter_timeout)
+        except ComError as exc:
+            raise DocumentError(str(exc)) from exc
+        (work/'converter.log').write_text(log, 'utf-8')
+        validate_pdf(output, settings)
+        return output
     if settings.converter == 'command':
         try:
             values = json.loads(settings.converter_command)
@@ -95,14 +115,7 @@ def convert(source: Path, work: Path, settings: Settings) -> Path:
             with (work/'converter.log').open('ab') as stream:
                 stream.write(b'\nODT structural sidecar:\n'+odt_result.stdout[-10000:]+odt_result.stderr[-10000:])
         except (subprocess.TimeoutExpired,OSError): pass
-    try:
-        with fitz.open(output) as doc:
-            if doc.needs_pass or not 1 <= len(doc) <= settings.max_pages:
-                raise DocumentError('암호가 있거나 페이지 수 제한을 초과한 PDF입니다.')
-            if not any(page.get_text().strip() for page in doc):
-                raise DocumentError('변환 PDF에서 텍스트를 읽을 수 없습니다. 이미지 전용 문서는 검토할 수 없습니다.')
-    except (fitz.FileDataError, RuntimeError) as exc:
-        raise DocumentError('유효한 PDF로 변환되지 않았습니다.') from exc
+    validate_pdf(output, settings)
     return output
 
 
@@ -169,6 +182,15 @@ def extract_document(source: Path, kind: str, pdf: Path) -> ReviewDocument:
         return ReviewDocument(text.splitlines(), kind, warnings,
                               structured_hwpx_tables(source))
     sidecar=pdf.with_suffix('.odt')
+    hwpx=pdf.with_suffix('.hwpx')
+    if hwpx.is_file():
+        try:
+            text=hwpx_doc.dump_with_tables(str(hwpx))
+            if text.strip():
+                warnings=warnings+['HWP는 한글이 만든 HWPX 사본에서 본문과 중첩·병합 표를 추출하고 변환 PDF와 대조했습니다.']
+                return ReviewDocument(text.splitlines(),kind,warnings,structured_hwpx_tables(hwpx))
+        except Exception:
+            warnings.append('HWP의 HWPX 구조 사본을 읽지 못해 PDF 표 추출로 대체했습니다.')
     if sidecar.is_file():
         try:
             from .odt import extract_odt

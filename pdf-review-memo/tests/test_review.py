@@ -20,6 +20,40 @@ def test_numeric_audit_regressions(expression,expected):
     assert result and Decimal(result[0]['calculated'])==Decimal(expected)
 
 
+@pytest.mark.parametrize('think,expect_escalation',[('off',False),('low',True)])
+def test_reasoning_budget_escalates_when_truncated(tmp_path,think,expect_escalation):
+    """추론 단계에서 출력이 잘리면 상한을 늘려 다시 묻는다."""
+    from app.llm import Truncated
+
+    settings=Settings(_env_file=None,llm_server='http://127.0.0.1:1',llm_think=think,llm_retries=0,testing=True)
+    options=ReviewOptions(model='m',think=think)
+    client=LLMClient(settings,options,tmp_path)
+    ceilings=[]
+    def fake_post(user,schema,budget):
+        ceilings.append(budget)
+        if len(ceilings)==1: raise Truncated('잘림')
+        return '{}'
+    client.backend='openai'
+    client.detect=lambda: None
+    client._post=fake_post
+    if expect_escalation:
+        assert client.request('u',{})=='{}'
+        assert len(ceilings)==2 and ceilings[1]>ceilings[0]
+    else:
+        # 생각 단계를 끄면 늘릴 여지가 없으므로 바로 실패한다.
+        with pytest.raises(LLMError): client.request('u',{})
+        assert len(ceilings)==1
+    client.close()
+
+
+def test_percent_formula_compares_in_percent_units():
+    assert not formula_facts(['932/3,000=31.1%'])
+    assert not formula_facts(['120/200 = 60%'])
+    result=formula_facts(['120/200 = 70%'])
+    assert len(result)==1 and Decimal(result[0]['calculated'])==Decimal('60')
+    assert '60.00%' in result[0]['fact']
+
+
 def test_zero_division_does_not_abort_remaining_equations():
     result=formula_facts(['100 ÷ 0 = 2','100천원 × 2 = 300천원'])
     assert len(result)==2 and result[0]['invalid'] and Decimal(result[1]['calculated'])==Decimal(200)

@@ -2,6 +2,26 @@
 
 기준일: 2026-11-10
 
+## NUC 배포와 비밀번호 변경 (2026-11-11)
+
+- `192.168.136.72`(Ubuntu 24.04, x86_64)는 외부 DNS가 없어 Docker 29.9.3·Compose 5.7.0 패키지와 이미지(`docker save`)를 오프라인으로 전달해 설치했다. Compose 프로젝트 `pdf-review`, `0.0.0.0:8765`, 재시작 정책 `unless-stopped`.
+- 오프라인 재빌드 이미지는 site-packages에 옛 app 사본이 남아 `scripts/`의 점검 스크립트가 옛 코드를 불러왔다(서비스 본체와 작업 프로세스는 `/app/app` 사용). 정식 Dockerfile로 다시 빌드하고 `PYTHONPATH=/app`을 지정했다.
+- Docker 초기 비밀번호는 `1q2w3e4r`(`APP_DEFAULT_PASSWORD`)이며 웹의 비밀번호 변경으로 바꾼다. 변경값은 scrypt 해시로 데이터 볼륨에 저장하고, 변경 시 다른 세션은 끊긴다. `scripts/reset_password.py`로 초기 비밀번호로 되돌린다.
+- Linux 이미지 자동 시험 **101 passed, 1 warning**, HWPX → PDF 스모크 성공. 임시 컨테이너에서 화면의 로그인 → 초기 비밀번호 경고 → 변경(불일치·현재 비밀번호 오류 포함) → 초기화를 확인했다.
+- NUC에서 `/api/health` 정상, 초기 비밀번호 로그인 200·오답 401, `doctor.py`로 `192.168.136.220:4000`의 모델 목록 3개를 확인했다. NUC에서 실제 LLM 검토 작업은 실행하지 않았다.
+
+## Windows Docker 실측 추가 (2026-11-10)
+
+- Docker Desktop의 Linux/amd64 엔진에서 test/runtime 이미지를 실제로 빌드했다. Python 패키지, LibreOffice Writer, Java, H2Orestart 0.8.0 및 한국어 글꼴 다운로드와 설치에 성공했다. H2Orestart는 Dockerfile의 SHA-256 검증을 통과했고 shared extension 등록을 확인했다.
+- Linux 이미지의 자동 시험 **69 passed, 1 warning**. 실제 LibreOffice 변환 및 시험 LLM을 사용하는 업로드/검토/PDF 다운로드 시험이 포함된다. 별도 HWPX → PDF 스모크 시험도 성공했다(18,380 bytes).
+- 실제 18,326,528 bytes HWP를 `--network none` 컨테이너에서 변환하고 ODT 구조를 추출했다. 합계 108.09초, 43쪽 PDF 6,863,158 bytes, 추출 텍스트 29,295자. 표는 0개여서 실제 업무 표 변환 품질의 증거로 사용하지 않는다.
+- 앞선 Windows COM 결과 44쪽과 Linux 결과 43쪽의 차이가 있어 쪽 배치 보존은 확인되지 않았다. 업무 문서의 한글 원본과 변환 PDF를 사용자가 비교해야 한다.
+- 실행 서비스는 별도 Compose 프로젝트 `pdf-review-windows`, `http://127.0.0.1:8771`에 구성했다. `/api/health`에서 `converter=libreoffice`, `converter_available=true`를 확인했다. 비밀번호는 Docker 데이터 볼륨에 보관한다.
+- 이번 시점에는 Windows 호스트와 컨테이너 모두 `192.168.136.220:4000`의 모델 목록 연결에 실패했다. 실제 내부 DeepSeek의 검토 실행은 확인하지 못했다. 사용자가 내부 연결을 복구한 뒤 `scripts/doctor.py`와 `scripts/smoke_service.py`로 재확인한다.
+- `192.168.136.72`는 사용자 지시에 따라 접속/배포하지 않았다. 준비된 이미지는 Linux/amd64용이며 대상 서버의 아키텍처와 Docker 동작은 아직 확인하지 않았다.
+
+아래 항목은 Docker를 구성하기 전의 초기 검증 기록이다. Docker 미실행이라는 과거 제한은 위 실측 결과로 대체된다.
+
 ## 확인한 결과
 
 - 현재 Windows 개발 환경에서 Python 3.11 가상환경과 독립 프로젝트로 실행했다. 서비스 코드에서 Windows COM을 사용하지 않는다.

@@ -5,3 +5,5 @@ sample-output/
 sample-work/
 _review/
 /output/
+/_docker-build*.log
+/docker-release/

@@ -29,7 +29,7 @@ def pdf(tmp_path): return make_pdf(tmp_path/'source.pdf')
 
 @pytest.fixture
 def mock_llm():
-    state={'bad_numeric':False,'bad_findings':False,'requests':0}
+    state={'bad_numeric':False,'bad_findings':False,'requests':0,'backend':'openai','gets':[],'calls':[]}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
         def send(self,data):
@@ -39,12 +39,24 @@ def mock_llm():
             self.send_header('Content-Length',str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
-        def do_GET(self): self.send({'data':[{'id':'deepseek-v4.1-flash'}]})
+        def do_GET(self):
+            state['gets'].append((self.path,self.headers.get('Authorization')))
+            if self.path == '/api/tags' and state['backend'] == 'ollama':
+                self.send({'models':[{'name':'local-ollama:latest'}]})
+            elif self.path == '/v1/models' and state['backend'] == 'openai':
+                self.send({'data':[{'id':'deepseek-v4.1-flash'}]})
+            else:
+                self.send_error(404)
+        def reply(self,value):
+            content=json.dumps(value,ensure_ascii=False)
+            if state['backend']=='ollama': self.send({'message':{'content':content},'done_reason':'stop'})
+            else: self.send({'choices':[{'finish_reason':'stop','message':{'content':content}}]})
         def do_POST(self):
             state['requests']+=1
             body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            state['calls'].append((self.path,self.headers.get('Authorization'),body['model']))
             user=body['messages'][-1]['content']
-            schema=body['response_format']['json_schema']['schema']
+            schema=body['format'] if state['backend']=='ollama' else body['response_format']['json_schema']['schema']
             if 'results' in schema['properties']:
                 properties=schema['properties']['results']['items'].get('properties',{})
                 if 'decision' in properties:
@@ -52,7 +64,7 @@ def mock_llm():
                     value={'results':[{'id':q['id'],'decision':'confirm_existing' if q.get('category')=='candidate' or (q.get('category')=='relation' and q['fact'].get('state')!='unsupported') else 'needs_author',
                         'explanation':'검산 관계가 원문과 일치합니다.','evidence_quote':'','target_cell_id':'','component_cell_ids':[],
                         'operation':'sum','unit_overrides':[]} for q in data['questions']]}
-                    self.send({'choices':[{'finish_reason':'stop','message':{'content':json.dumps(value,ensure_ascii=False)}}]})
+                    self.reply(value)
                     return
                 ids=[int(v) for v in re.findall(r"'id': (\d+)",user)]
                 if not ids: ids=[int(v) for v in re.findall(r'\[(\d+)\]',user)]
@@ -67,7 +79,7 @@ def mock_llm():
                     findings=[{'confidence':'높음','type':'문장','line':int(match[1]),'quote':'예정입니디',
                                'problem':"'예정입니디'는 오탈자입니다.",'suggestion':"'예정입니다'로 수정해 주세요."}]
                 value={'findings':findings}
-            self.send({'choices':[{'finish_reason':'stop','message':{'content':json.dumps(value,ensure_ascii=False)}}]})
+            self.reply(value)
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()

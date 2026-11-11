@@ -1,0 +1,18 @@
+# 오프라인 재빌드: 이미 받아 둔 pdf-review-memo:local 이미지의 OS·LibreOffice·H2Orestart
+# 레이어를 그대로 쓰고 애플리케이션 코드만 갈아 끼운다(외부 네트워크 불필요).
+# app 패키지는 /app 아래에 있고 작업 폴더도 /app이므로 pip 재설치가 필요 없다.
+FROM pdf-review-memo:local
+
+ARG SOURCE_REVISION=offline
+LABEL org.opencontainers.image.revision="${SOURCE_REVISION}"
+
+# 스크립트가 site-packages의 옛 app 사본이 아니라 /app/app을 쓰도록 한다.
+ENV PYTHONPATH=/app APP_DEFAULT_PASSWORD=1q2w3e4r
+
+USER root
+COPY app ./app
+COPY scripts ./scripts
+COPY examples ./examples
+COPY pyproject.toml requirements.lock README.md THIRD_PARTY.md .env.example ./
+RUN chown -R review:review /app
+USER review

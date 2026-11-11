@@ -1,0 +1,9 @@
+# 오프라인 재빌드용 덧붙임 파일(외부 네트워크 없이 기존 이미지 레이어 재사용).
+#   docker compose -p pdf-review-windows -f compose.yaml -f compose.offline.yaml -f compose.windows.yaml up -d --build --wait
+services:
+  review:
+    image: pdf-review-memo:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: Dockerfile.offline

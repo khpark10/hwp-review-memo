@@ -21,6 +21,8 @@ class Store:
                 options TEXT NOT NULL, status TEXT NOT NULL, stage TEXT NOT NULL, message TEXT NOT NULL,
                 progress INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', cancel INTEGER NOT NULL DEFAULT 0,
                 created REAL NOT NULL, updated REAL NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS llm_preferences (
+                owner TEXT PRIMARY KEY, settings TEXT NOT NULL)''')
 
     @contextmanager
     def connect(self):
@@ -35,6 +37,17 @@ class Store:
         path=self.jobs/job_id
         if path.is_symlink(): raise ValueError('Invalid job directory')
         return path
+
+    def llm_preferences(self, owner):
+        with self.connect() as db:
+            row = db.execute('SELECT settings FROM llm_preferences WHERE owner=?', (owner,)).fetchone()
+        return json.loads(row['settings']) if row else None
+
+    def save_llm_preferences(self, owner, settings):
+        with self.connect() as db:
+            db.execute('INSERT INTO llm_preferences (owner,settings) VALUES (?,?) '
+                       'ON CONFLICT(owner) DO UPDATE SET settings=excluded.settings',
+                       (owner, json.dumps(settings, ensure_ascii=False)))
 
     @staticmethod
     def decode(row):
@@ -83,6 +96,7 @@ class Store:
             db.execute("UPDATE jobs SET status='interrupted',stage='interrupted',message='서버 재시작으로 중단되었습니다. 다시 시도할 수 있습니다.',updated=? WHERE status NOT IN ('queued','done','partial','failed','cancelled','interrupted')",(time.time(),))
 
     def expired(self,hours):
+        if hours<=0: return []
         with self.connect() as db:
             rows=db.execute("SELECT * FROM jobs WHERE updated<? AND status IN ('done','partial','failed','cancelled','interrupted')",(time.time()-hours*3600,)).fetchall()
         return [self.decode(row) for row in rows]

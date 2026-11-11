@@ -11,6 +11,9 @@ RUN curl -fL --retry 3 "https://github.com/ebandal/H2Orestart/releases/download/
     && HOME=/root unopkg add --shared --force --suppress-license /tmp/H2Orestart.oxt \
     && rm /tmp/H2Orestart.oxt
 WORKDIR /app
+# PYTHONPATH: scripts under /app/scripts must import /app/app, not an older site-packages copy.
+# APP_DEFAULT_PASSWORD: initial access password when APP_PASSWORD is blank; change it in the web UI.
+ENV PYTHONPATH=/app APP_DEFAULT_PASSWORD=1q2w3e4r
 ARG SOURCE_REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/khpark10/hwp-review-memo" \
       org.opencontainers.image.title="PDF Review Memo" \

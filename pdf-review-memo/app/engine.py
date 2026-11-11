@@ -24,7 +24,8 @@ def locate(lines, line, quote):
     return None
 
 
-def review(document: ReviewDocument, llm, options: ReviewOptions, progress=lambda *args: None, max_findings=1000):
+def review(document: ReviewDocument, llm, options: ReviewOptions, progress=lambda *args: None, max_findings=1000,
+           on_finding=None):
     lines = document.lines
     findings, dropped, warnings, decisions = [], [], [], []
     coverage = {'text_batches': 0, 'text_completed': 0, 'numeric_candidates': 0, 'numeric_decided': 0,
@@ -37,8 +38,11 @@ def review(document: ReviewDocument, llm, options: ReviewOptions, progress=lambd
             if '검토 의견 수 제한에 도달했습니다. 나머지 지적은 검토 미완료입니다.' not in warnings:
                 warnings.append('검토 의견 수 제한에 도달했습니다. 나머지 지적은 검토 미완료입니다.')
             return
-        findings.append(Finding(f'M{len(findings)+1:04}', kind, line, quote, comment, source, confidence, evidence,
-                                verification=verification,cell_ids=cell_ids or [],relation_id=relation_id,context_judgment=context_judgment))
+        finding = Finding(f'M{len(findings)+1:04}', kind, line, quote, comment, source, confidence, evidence,
+                          verification=verification,cell_ids=cell_ids or [],relation_id=relation_id,context_judgment=context_judgment)
+        findings.append(finding)
+        # 화면에서 기다리지 않도록 의견이 생길 때마다 바로 알린다.
+        if on_finding: on_finding(finding)
 
     skip, pairs = set(), []
     for start, end in rules.blocks(lines):
@@ -85,6 +89,7 @@ def review(document: ReviewDocument, llm, options: ReviewOptions, progress=lambd
         coverage['numeric_decided']+=1
         coverage['numeric_program_verified']+=verified
     progress('reviewing', '수치 후보 판정', 35)
+    if pending: progress('reviewing', f'수치 판정 {1}/{len(pending)}', 34)
     for offset in range(0, len(pending), 12):
         batch = pending[offset:offset+12]
         payload = [{'id': c['id'], 'fact': c['fact'],
@@ -157,9 +162,10 @@ def review(document: ReviewDocument, llm, options: ReviewOptions, progress=lambd
         progress('reviewing', f'문장 검토 {i+1}/{len(chunks)}', 42+int(28*(i/max(len(chunks),1))))
         coverage['text_completed'] += model_findings('문장검토', prompts.text_review(chunk), {n for n,_ in chunk})
     core = [(i,l) for i,l in enumerate(lines) if i not in skip and re.search(r'사업|기간|연도|예정|완료|준공|합계|총|%|명|회|㎡', l)]
-    for offset in range(0,len(core),140):
-        part=core[max(0,offset-5):offset+140]
+    for offset, part in enumerate([core[max(0,o-5):o+140] for o in range(0,len(core),140)]):
         coverage['consistency_batches'] += 1
+        progress('reviewing', f'앞뒤 모순 검토 {offset+1}/{(len(core)+139)//140}',
+                 70+int(8*((offset+1)/max(1,(len(core)+139)//140))))
         coverage['consistency_completed'] += model_findings('앞뒤모순',prompts.consistency(part),{n for n,_ in part})
     if not chunks:
         warnings.append('검토할 본문 텍스트가 없어 문장 검토를 완료하지 못했습니다.')

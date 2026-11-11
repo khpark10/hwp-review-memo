@@ -146,7 +146,9 @@ def review_context(document,candidates,llm,progress=lambda *args:None):
               'rounding_explained 또는 not_comparable은 원문의 명시적 근거를 evidence_quote에 그대로 인용해야 합니다. '
               '반올림일 것이라는 추측만으로 제외하지 마세요. 판단할 수 없으면 needs_author로 답하세요. '
               '해당하지 않는 target_cell_id/evidence_quote는 빈 문자열, 목록은 빈 배열로 채우세요. 모든 id에 하나씩 답하세요.\nDATA:\n'+json.dumps(data,ensure_ascii=False))
-        progress('reviewing',f'수치 문맥 판정 {index+1}/{len(questions)}',38)
+        # 같은 묶음 안에서 문항마다 이벤트를 쏟지 않도록 묶음 단위로만 알린다.
+        if index % max(1,len(batch)) == 0:
+            progress('reviewing',f'수치 문맥 판정 {index+1}/{len(questions)}',38)
         try:
             if question['id'] not in response_cache and question['id'] not in response_errors:
                 try:

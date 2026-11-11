@@ -6,12 +6,16 @@ import time
 import httpx
 import jsonschema
 
-from .config import ReviewOptions, Settings
+from .config import ReviewOptions, Settings, normalize_server
 from .legacy.prompts import SYSTEM
 
 
 class LLMError(RuntimeError):
     pass
+
+
+class Truncated(LLMError):
+    """출력 토큰 상한에서 잘린 응답. 상한을 늘려 다시 물을 수 있다."""
 
 
 def base_url(server):
@@ -23,6 +27,7 @@ def models(settings: Settings):
     base = base_url(settings.llm_server)
     headers = {'Authorization': 'Bearer '+settings.llm_api_key} if settings.llm_api_key else {}
     backends = ['ollama', 'openai'] if settings.llm_backend == 'auto' else [settings.llm_backend]
+    errors = []
     for backend in backends:
         try:
             response = httpx.get(base+('/api/tags' if backend == 'ollama' else '/v1/models'),
@@ -31,17 +36,42 @@ def models(settings: Settings):
             value = response.json()
             names = [x['name'] for x in value['models']] if backend == 'ollama' else [x['id'] for x in value['data']]
             return {'backend': backend, 'models': names}
-        except (httpx.HTTPError, ValueError, KeyError):
-            continue
-    return {'backend': settings.llm_backend, 'models': [], 'error': 'LLM 서버에 연결할 수 없습니다. 주소·인증·네트워크를 확인하세요.'}
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status == 403 and any(term in exc.response.text[:8192] for term in ('DNS rebinding', 'allowed_hosts')):
+                message = '서버가 호스트 이름을 차단했습니다 (HTTP 403). Strata의 allowed_hosts 설정 또는 호스트 PC의 IP 주소를 확인하세요.'
+                priority = 3
+            elif status in (401, 403):
+                message = f'서버가 인증·접근을 거부했습니다 (HTTP {status}). API 키와 서버 접근 설정을 확인하세요.'
+                priority = 3
+            elif status == 404:
+                message = '모델 목록 API가 없습니다 (HTTP 404). 서버 주소와 종류를 확인하세요. Strata·vLLM은 OpenAI 호환을 선택합니다.'
+                priority = 1
+            else:
+                message = f'모델 목록 요청에 서버가 HTTP {status}로 응답했습니다. 서버 상태를 확인하세요.'
+                priority = 2
+            errors.append((priority, message))
+        except httpx.TimeoutException:
+            errors.append((2, f'서버 응답 시간이 초과되었습니다: {base}. 서버 실행 상태·주소·포트·방화벽을 확인하세요.'))
+        except httpx.HTTPError:
+            hint = ('Docker에서 127.0.0.1은 컨테이너 자신입니다. 로컬 서버 빠른 선택 또는 호스트 PC의 IP와 포트를 사용하세요.'
+                    if Path('/.dockerenv').exists() else '서버 실행 상태·주소·포트·방화벽을 확인하세요.')
+            errors.append((2, f'서버에 연결할 수 없습니다: {base}. {hint}'))
+        except (ValueError, KeyError, TypeError):
+            errors.append((1, '서버 응답이 모델 목록 형식이 아닙니다. 서버 주소와 종류를 확인하세요.'))
+    return {'backend': settings.llm_backend, 'models': [], 'error': max(errors, key=lambda item: item[0])[1]}
 
 
 class LLMClient:
-    def __init__(self, settings: Settings, options: ReviewOptions, work: Path, progress=lambda *args: None):
+    def __init__(self, settings: Settings, options: ReviewOptions, work: Path, progress=lambda *args: None, journal=None):
+        if options.server and normalize_server(options.server) != normalize_server(settings.llm_server):
+            settings = settings.model_copy(update={'llm_server': options.server, 'llm_api_key': ''})
         self.settings, self.options, self.work = settings, options, work
         self.backend = options.backend
         self.progress = progress
+        self.journal = journal
         self.calls = self.failed = self.cached = 0
+        self.last_usage = None
         self.unavailable = False
         self.cache_path = work/'llm-cache.json'
         try: self.cache = json.loads(self.cache_path.read_text('utf-8'))
@@ -77,12 +107,38 @@ class LLMClient:
         self.unavailable = True
         raise LLMError('내부 LLM 서버 종류를 확인할 수 없습니다.')
 
+    @property
+    def reasoning(self):
+        return isinstance(self.options.think, str) and self.options.think != 'off' or self.options.think == 'on'
+
+    def budget(self, requested=0):
+        if self.settings.llm_max_tokens: return self.settings.llm_max_tokens
+        # 추론 단계에서는 생각 토큰과 답변 토큰이 같은 상한을 나눠 쓴다.
+        # low도 답변 전에 수천 토큰을 쓰므로 답변 몫을 넉넉히 둔다.
+        # 모델의 문맥 길이(입력)와는 별개다. 이 값은 '출력' 상한이며
+        # 생각 토큰과 답변 토큰이 함께 쓴다. 서버가 허용하는 만큼 넉넉히 준다.
+        budgets = {'off': 8000, 'on': 32768, 'minimal': 16384, 'low': 32768, 'medium': 32768,
+                   'high': 49152, 'xhigh': 65536, 'max': 65536}
+        return max(requested, budgets[self.options.think])
+
     def request(self, user, schema, max_tokens=None):
         self.detect()
+        budget = self.budget(max_tokens or 0)
+        # 생각 단계에서는 상한에 걸릴 때 두 배로 늘려 다시 묻는다(최대 3회).
+        ceilings = [budget] if not self.reasoning else [budget, min(budget*2, 65536), min(budget*4, 131072)]
+        last_truncate = None
+        for attempt, ceiling in enumerate(ceilings):
+            try:
+                return self._post(user, schema, ceiling)
+            except Truncated as exc:
+                last_truncate = str(exc)
+                if attempt + 1 < len(ceilings) and ceiling < 65536:
+                    continue
+                raise LLMError(last_truncate + ' 생각 단계를 낮추거나 LLM_MAX_TOKENS로 상한을 지정할 수 있습니다.') from None
+        raise LLMError(last_truncate or '모델 응답을 받지 못했습니다.')
+
+    def _post(self, user, schema, budget):
         think = {'off': False, 'on': True}.get(self.options.think, self.options.think)
-        budgets = {'off': 2000, 'on': 8000, 'minimal': 4000, 'low': 4000, 'medium': 8000,
-                   'high': 16000, 'xhigh': 32000, 'max': 32000}
-        budget = self.settings.llm_max_tokens or max(max_tokens or 0,budgets[self.options.think])
         messages = [{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': user}]
         if self.backend == 'ollama':
             endpoint = '/api/chat'
@@ -95,7 +151,8 @@ class LLMClient:
                        'response_format': {'type': 'json_schema', 'json_schema': {'name': 'review', 'schema': schema}}}
             # Keep the llm_review-compatible reasoning template controls configurable by think.
             payload['chat_template_kwargs'] = {'enable_thinking': think is not False}
-            if isinstance(think, str): payload['reasoning_effort'] = think
+            if isinstance(think, str) and think in ('minimal', 'low', 'medium', 'high', 'xhigh', 'max'):
+                payload['reasoning_effort'] = think
         with self.client.stream('POST', endpoint, json=payload) as response:
             if response.status_code >= 400:
                 if response.status_code in (401,403,404): self.unavailable = True
@@ -106,11 +163,17 @@ class LLMClient:
                 if len(data) > 8*1024**2: raise LLMError('모델 응답 크기 제한을 초과했습니다.')
         value = json.loads(data)
         if self.backend == 'ollama':
-            if value.get('done_reason') == 'length': raise LLMError('모델 응답이 출력 길이 제한으로 잘렸습니다.')
+            if value.get('done_reason') == 'length': raise Truncated('모델 응답이 출력 길이 제한으로 잘렸습니다.')
             return value['message']['content']
         choice = value['choices'][0]
+        self.last_usage = value.get('usage')
         if choice.get('finish_reason') in ('length', 'content_filter'):
-            raise LLMError('모델 응답을 끝까지 받지 못했습니다.')
+            usage = value.get('usage') or {}
+            details = usage.get('completion_tokens_details') or {}
+            detail = f"출력 {usage.get('completion_tokens') or '?'}/{budget} 토큰"
+            if details.get('reasoning_tokens'):
+                detail += f" (그중 생각 {details['reasoning_tokens']})"
+            raise Truncated(f'응답이 {detail}에서 잘렸습니다.')
         content = choice['message']['content']
         return content.split('</think>', 1)[-1].strip()
 
@@ -121,6 +184,7 @@ class LLMClient:
             try:
                 value = self.validate(self.cache[key], schema, expected_ids)
                 self.cached += 1
+                self.log(task, 0, 0.0, None, cached=True, prompt_chars=len(user))
                 return value
             except (ValueError, jsonschema.ValidationError):
                 self.cache.pop(key)
@@ -130,21 +194,28 @@ class LLMClient:
             try:
                 self.calls += 1
                 self.progress('llm', f'{task} 응답 대기 중')
+                self.log(task, attempt, 0.0, None, phase='start', prompt_chars=len(user))
                 content = self.request(user, schema,max_tokens)
                 value = self.validate(json.loads(content), schema, expected_ids)
                 self.cache[key] = value
                 temporary = self.cache_path.with_suffix('.tmp')
                 temporary.write_text(json.dumps(self.cache, ensure_ascii=False), 'utf-8')
                 temporary.replace(self.cache_path)
-                self.log(task, attempt, time.monotonic()-start, None)
+                self.log(task, attempt, time.monotonic()-start, None, prompt_chars=len(user),
+                         response_chars=len(content), usage=self.last_usage)
                 return value
             except (httpx.HTTPError, ValueError, KeyError, TypeError, jsonschema.ValidationError, LLMError) as exc:
                 if isinstance(exc,(httpx.ConnectError,httpx.ConnectTimeout)): self.unavailable=True
                 last = str(exc)[:300].replace(self.settings.llm_api_key, '[redacted]') if self.settings.llm_api_key else str(exc)[:300]
-                self.log(task, attempt, time.monotonic()-start, last)
+                self.log(task, attempt, time.monotonic()-start, last, prompt_chars=len(user), usage=self.last_usage)
         self.failed += 1
         raise LLMError(f'{task}: 유효한 전체 응답을 받지 못했습니다. {last}')
 
-    def log(self, task, attempt, seconds, error):
+    def log(self, task, attempt, seconds, error, **extra):
+        record = {'at': time.strftime('%H:%M:%S'), 'task': task, 'attempt': attempt,
+                  'seconds': round(seconds, 2), 'error': error, 'model': self.options.model}
+        record.update({k: v for k, v in extra.items() if v is not None})
         with (self.work/'llm-log.jsonl').open('a', encoding='utf-8') as stream:
-            stream.write(json.dumps({'task': task, 'attempt': attempt, 'seconds': round(seconds, 2), 'error': error}, ensure_ascii=False)+'\n')
+            stream.write(json.dumps(record, ensure_ascii=False)+'\n')
+        if self.journal:
+            self.journal.emit('llm', **record)

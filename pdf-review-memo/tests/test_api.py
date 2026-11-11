@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -8,14 +9,18 @@ from zipfile import ZipFile
 from fastapi.testclient import TestClient
 import pytest
 
+from app.auth import DEFAULT_PASSWORD, AccessPassword
 from app.config import Settings
 from app.main import create_app
+from app.manager import JobManager
 from app.store import Store
 from app.worker import run
 from conftest import ROOT
 
 
 def settings_for(tmp_path,url='http://127.0.0.1:1',**values):
+    # The Docker image sets APP_DEFAULT_PASSWORD; tests opt in to it explicitly.
+    values.setdefault('app_default_password','')
     return Settings(data_dir=tmp_path/'data',testing=True,llm_server=url,llm_backend='openai',llm_retries=0,
                     converter='command',converter_command=json.dumps([sys.executable,str(ROOT/'tests/fake_converter.py'),'{input}','{output}']),**values)
 
@@ -47,6 +52,86 @@ def test_auth_owner_isolation_and_secrets_not_returned(tmp_path):
         assert 'hidden-value' not in a.get('/api/config').text
         assert a.post('/api/jobs/'+job['id']+'/cancel').json()['status']=='cancelled'
         assert a.delete('/api/jobs/'+job['id']).status_code==200
+
+
+def change_password(client,current,new):
+    return client.put('/api/password',json={'current_password':current,'new_password':new})
+
+
+def test_default_password_change_keeps_own_session_and_ends_others(tmp_path):
+    settings=settings_for(tmp_path,app_default_password=DEFAULT_PASSWORD)
+    app=create_app(settings)
+    with TestClient(app) as a,TestClient(app) as b,TestClient(app) as anonymous:
+        config=anonymous.get('/api/config').json()
+        assert config['password_required'] and not config['authenticated'] and not config['password_default']
+        assert anonymous.post('/api/session',json={'password':'wrong'}).status_code==401
+        login(a,DEFAULT_PASSWORD);login(b,DEFAULT_PASSWORD)
+        assert a.get('/api/config').json()['password_default'] is True
+        job=submit(a).json()
+        assert change_password(anonymous,DEFAULT_PASSWORD,'new-secret-1').status_code==401
+        assert change_password(a,'wrong','new-secret-1').status_code==403
+        for rejected in ('short',DEFAULT_PASSWORD,' padded-secret '):
+            assert change_password(a,DEFAULT_PASSWORD,rejected).status_code==422
+        assert change_password(a,DEFAULT_PASSWORD,'new-secret-1').status_code==200
+        assert a.get('/api/jobs/'+job['id']).status_code==200
+        assert a.get('/api/config').json()['password_default'] is False
+        assert b.get('/api/jobs').status_code==401
+        assert b.post('/api/session',json={'password':DEFAULT_PASSWORD}).status_code==401
+        login(b,'new-secret-1')
+        assert b.get('/api/jobs').status_code==200
+    stored=(tmp_path/'data'/'access-password.json').read_text('utf-8')
+    assert 'new-secret-1' not in stored and DEFAULT_PASSWORD not in stored
+    with TestClient(create_app(settings_for(tmp_path,app_default_password=DEFAULT_PASSWORD))) as restarted:
+        assert restarted.post('/api/session',json={'password':DEFAULT_PASSWORD}).status_code==401
+        login(restarted,'new-secret-1')
+
+
+def test_password_reset_returns_to_initial_and_invalidates_old_sessions(tmp_path):
+    access=AccessPassword(tmp_path,DEFAULT_PASSWORD)
+    assert access.is_default and access.generation()==''
+    access.change(DEFAULT_PASSWORD,'another-secret')
+    assert access.changed and not access.verify(DEFAULT_PASSWORD) and access.verify('another-secret')
+    changed=access.generation()
+    access.reset()
+    assert not access.changed and access.is_default
+    assert access.verify(DEFAULT_PASSWORD) and not access.verify('another-secret')
+    assert access.generation() not in ('',changed)
+
+
+def test_without_initial_password_change_is_unavailable(tmp_path):
+    with TestClient(create_app(settings_for(tmp_path))) as client:
+        login(client)
+        assert client.get('/api/config').json()['password_required'] is False
+        assert change_password(client,'','new-secret-1').status_code==400
+
+
+def test_docker_image_initial_password_matches_app_default():
+    # Source checkout: check the Dockerfiles. Inside the image (no Dockerfile): check the environment.
+    files=[ROOT/name for name in ('Dockerfile','Dockerfile.offline') if (ROOT/name).exists()]
+    for path in files: assert f'APP_DEFAULT_PASSWORD={DEFAULT_PASSWORD}' in path.read_text('utf-8')
+    if not files: assert os.environ.get('APP_DEFAULT_PASSWORD')==DEFAULT_PASSWORD
+
+
+@pytest.mark.parametrize(('filename','body'),[
+    ('원본.hwpx',None),
+    ('원본.hwp',b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'+b'original-file-bytes'),
+])
+def test_original_download_preserves_bytes_and_requires_ownership(tmp_path,filename,body):
+    app=create_app(settings_for(tmp_path,app_password='test'))
+    original=body if body is not None else (ROOT/'examples/sample.hwpx').read_bytes()
+    with TestClient(app) as owner,TestClient(app) as other,TestClient(app) as anonymous:
+        login(owner,'test');login(other,'test')
+        job=submit(owner,filename,original).json()
+        endpoint='/api/jobs/'+job['id']+'/files/source'
+        assert anonymous.get(endpoint).status_code==401
+        assert other.get(endpoint).status_code==404
+        response=owner.get(endpoint)
+        assert response.status_code==200 and response.content==original
+        assert response.headers['content-disposition'].startswith('attachment;')
+        assert "filename*=utf-8''" in response.headers['content-disposition']
+        assert owner.get('/api/jobs/'+job['id']+'/files/pdf').status_code==409
+        app.state.store.update(job['id'],status='interrupted')
+        assert owner.get(endpoint).content==original
 
 
 def test_invalid_upload_and_size_are_rejected(tmp_path):
@@ -134,6 +219,25 @@ def test_restart_recovery_and_path_guard(tmp_path):
     store.recover()
     assert store.get('a'*32)['status']=='interrupted'
     with pytest.raises(ValueError): store.directory('../outside')
+
+
+def test_unlimited_retention_preserves_old_files_until_manual_delete(tmp_path):
+    settings=settings_for(tmp_path,retention_hours=0)
+    app=create_app(settings)
+    with TestClient(app) as client:
+        login(client)
+        job=submit(client).json()
+        store=app.state.store
+        store.update(job['id'],status='done')
+        old=time.time()-400*24*3600
+        with store.connect() as db:
+            db.execute('UPDATE jobs SET updated=? WHERE id=?',(old,job['id']))
+        directory=store.directory(job['id'])
+        assert store.expired(1)[0]['id']==job['id']
+        JobManager(settings,store).sweep()
+        assert directory.is_dir() and store.get(job['id'])
+        assert client.delete('/api/jobs/'+job['id']).status_code==200
+        assert not directory.exists() and store.get(job['id']) is None
 
 
 def test_hwp_signature_uses_pdf_text_path(mock_llm,tmp_path):

@@ -2,23 +2,25 @@ from contextlib import asynccontextmanager
 import ipaddress
 import json
 from pathlib import Path
-import secrets
 import shutil
 from urllib.parse import urlsplit
 import uuid
 
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .auth import Sessions
-from .config import ReviewOptions, Settings
+from .auth import AccessPassword, PasswordError, Sessions
+from .config import LLMConnection, LLMPreferences, ReviewOptions, Settings
+from . import connections
 from .documents import DocumentError, inspect_upload
+from .events import read_events, summarize
 from .llm import models
 from .manager import JobManager
-from .store import Store, TERMINAL
+from .store import TERMINAL, Store
 
 STATIC=Path(__file__).parent/'static'
 COOKIE='review_session'
@@ -49,6 +51,7 @@ def create_app(settings: Settings|None=None):
     settings.data_dir=settings.data_dir.resolve()
     store=Store(settings.data_dir)
     sessions=Sessions(settings.data_dir)
+    access=AccessPassword(settings.data_dir,settings.app_password or settings.app_default_password)
     manager=JobManager(settings,store)
 
     @asynccontextmanager
@@ -61,6 +64,11 @@ def create_app(settings: Settings|None=None):
     app=FastAPI(title='PDF Review Memo',version='0.1.0',lifespan=lifespan,docs_url=None,redoc_url=None)
     app.state.settings,app.state.store,app.state.manager=settings,store,manager
     app.add_middleware(BodyLimit,limit=settings.max_upload_mb*1024**2+1024**2)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        # Validation errors may otherwise echo API-key input back to the browser.
+        return JSONResponse({'detail': '입력 형식을 확인하세요. 서버 주소는 http:// 또는 https://로 입력하세요.'}, status_code=422)
 
     @app.middleware('http')
     async def headers_and_origin(request,call_next):
@@ -76,8 +84,16 @@ def create_app(settings: Settings|None=None):
             response.headers['Cache-Control']='no-store'
         return response
 
+    def current_owner(request: Request):
+        return sessions.owner(request.cookies.get(COOKIE),access.generation())
+
+    def set_session(response,owner_id):
+        token=sessions.issue(owner_id,access.generation())
+        response.set_cookie(COOKIE,token,max_age=604800,httponly=True,samesite='strict',secure=settings.cookie_secure)
+        return response
+
     def owner(request: Request):
-        value=sessions.owner(request.cookies.get(COOKIE))
+        value=current_owner(request)
         if not value: raise HTTPException(401,'로그인이 필요합니다.')
         return value
 
@@ -104,25 +120,39 @@ def create_app(settings: Settings|None=None):
 
     @app.get('/api/health')
     def health():
-        return {'status':'ok','converter_available': bool(settings.converter_command) if settings.converter=='command' else bool(shutil.which(settings.soffice_binary))}
+        if settings.converter=='command': available=bool(settings.converter_command)
+        elif settings.converter=='hwp-com':
+            try:
+                from .hwp_com import available as com_available
+                available=com_available()[0]
+            except Exception: available=False
+        else: available=bool(shutil.which(settings.soffice_binary))
+        return {'status':'ok','converter':settings.converter,'converter_available':available}
 
     @app.get('/api/config')
     def config(request: Request):
-        return settings.public()|{'authenticated':bool(sessions.owner(request.cookies.get(COOKIE)))}
+        authenticated=bool(current_owner(request))
+        return settings.public()|{'authenticated':authenticated,'password_required':access.required,
+                                  'password_default':authenticated and access.is_default}
 
     @app.post('/api/session')
     def login(request: Request,data: dict=Body(default={})):
-        if settings.app_password:
-            password=str(data.get('password',''))
-            if not secrets.compare_digest(password,settings.app_password): raise HTTPException(401,'접근 비밀번호가 맞지 않습니다.')
+        if access.required:
+            if not access.verify(str(data.get('password',''))): raise HTTPException(401,'접근 비밀번호가 맞지 않습니다.')
         elif not settings.testing:
             try: local=ipaddress.ip_address(request.client.host).is_loopback
             except ValueError: local=False
             if not local: raise HTTPException(403,'외부 접속에는 APP_PASSWORD 설정이 필요합니다.')
-        token=sessions.issue(sessions.owner(request.cookies.get(COOKIE)))
-        response=JSONResponse({'ok':True})
-        response.set_cookie(COOKIE,token,max_age=604800,httponly=True,samesite='strict',secure=settings.cookie_secure)
-        return response
+        # Keep the browser's job ownership even if its cookie predates a password change.
+        return set_session(JSONResponse({'ok':True}),sessions.owner(request.cookies.get(COOKIE)))
+
+    @app.put('/api/password')
+    def change_password(data: dict=Body(default={}),who=Depends(owner)):
+        if not access.required: raise HTTPException(400,'이 서버는 접근 비밀번호를 사용하지 않습니다.')
+        try: access.change(str(data.get('current_password','')),str(data.get('new_password','')))
+        except PasswordError as exc: raise HTTPException(exc.status,str(exc)) from None
+        # Other browsers' sessions end; this browser keeps its session and jobs.
+        return set_session(JSONResponse({'ok':True}),who)
 
     @app.delete('/api/session')
     def logout():
@@ -132,22 +162,62 @@ def create_app(settings: Settings|None=None):
 
     @app.get('/api/models')
     async def model_list(who=Depends(owner)):
-        return await run_in_threadpool(models,settings)
+        saved = store.llm_preferences(who) or connections.defaults(settings)
+        return await run_in_threadpool(models, settings.model_copy(update={
+            'llm_server': saved['server'], 'llm_backend': saved['backend'], 'llm_api_key': saved['api_key']}))
+
+    @app.post('/api/models')
+    async def check_models(selected: LLMConnection, who=Depends(owner)):
+        connection = connections.resolve(settings, store.llm_preferences(who), selected)
+        return await run_in_threadpool(models, settings.model_copy(update={
+            'llm_server': connection['server'], 'llm_backend': connection['backend'],
+            'llm_api_key': connection['api_key']}))
+
+    @app.get('/api/llm-settings')
+    def llm_settings(who=Depends(owner)):
+        saved = store.llm_preferences(who)
+        return connections.public(saved or connections.defaults(settings)) | {
+            'saved': saved is not None, 'local_host': connections.local_host(),
+            'in_docker': Path('/.dockerenv').exists()}
+
+    @app.put('/api/llm-settings')
+    def save_llm_settings(selected: LLMPreferences, who=Depends(owner)):
+        connection = connections.resolve(settings, store.llm_preferences(who), LLMConnection(
+            **selected.model_dump(include=set(LLMConnection.model_fields))))
+        value = connections.review_options(selected.model_dump()) | connection
+        store.save_llm_preferences(who, value)
+        return connections.public(value) | {'saved': True}
 
     @app.get('/api/jobs')
     def job_list(who=Depends(owner)): return [detail(j,False) for j in store.list(who)]
+
+    @app.get('/api/jobs/{job_id}/events')
+    def job_events(job_id: str, since: int = 0, who=Depends(owner)):
+        job = owned(job_id, who)
+        path = store.directory(job_id)/'events.jsonl'
+        events = read_events(path, since=since)
+        value = {'events': events, 'summary': summarize(read_events(path)), 'status': job['status'],
+                 'stage': job['stage'], 'message': job['message'], 'progress': job['progress']}
+        if job['status'] in TERMINAL:
+            value['next'] = None
+        else:
+            value['next'] = events[-1]['seq'] if events else 0
+        return value
 
     @app.post('/api/jobs',status_code=202)
     async def upload(file: UploadFile=File(...),options: str=Form('{}'),who=Depends(owner)):
         filename=(file.filename or '').replace('\\','/').rsplit('/',1)[-1]
         if Path(filename).suffix.lower() not in ('.hwp','.hwpx') or len(filename)>180 or any(ord(c)<32 for c in filename):
             raise HTTPException(400,'HWP 또는 HWPX 파일을 선택하세요.')
-        defaults={'model':settings.llm_model,'backend':settings.llm_backend,'think':settings.llm_think,
-                  'keep_medium':settings.keep_medium,'chunk_lines':settings.chunk_lines}
+        saved = store.llm_preferences(who)
+        defaults = connections.review_options(saved or connections.defaults(settings))
         try:
             parsed=json.loads(options)
             if not isinstance(parsed,dict): raise ValueError()
+            key_fields = {key: parsed.pop(key) for key in ('api_key', 'clear_api_key') if key in parsed}
             selected=ReviewOptions(**(defaults|parsed))
+            connection = connections.resolve(settings, saved, LLMConnection(
+                server=selected.server, backend=selected.backend, **key_fields))
         except (ValueError,ValidationError): raise HTTPException(422,'검토 설정 형식을 확인하세요.')
         job_id=uuid.uuid4().hex
         directory=store.directory(job_id)
@@ -162,6 +232,7 @@ def create_app(settings: Settings|None=None):
                     stream.write(chunk)
             kind=await run_in_threadpool(inspect_upload,target,settings)
             target.replace(directory/('source.'+kind))
+            connections.snapshot(directory, connection)
             store.create(job_id,who,filename,kind,selected.model_dump(),settings.max_queue)
         except (DocumentError,ValueError) as exc:
             shutil.rmtree(directory)
@@ -200,6 +271,10 @@ def create_app(settings: Settings|None=None):
     @app.get('/api/jobs/{job_id}/files/{kind}')
     def download(job_id: str,kind: str,who=Depends(owner)):
         job=owned(job_id,who)
+        if kind=='source':
+            path=store.directory(job_id)/('source.'+job['kind'])
+            if not path.is_file(): raise HTTPException(404)
+            return FileResponse(path,media_type='application/octet-stream',filename=job['filename'])
         if job['status'] not in ('done','partial'): raise HTTPException(409,'결과가 아직 준비되지 않았습니다.')
         choices={'pdf':('review.pdf','application/pdf','_검토메모.pdf'),
                  'json':('result.json','application/json','_검토근거.json'),

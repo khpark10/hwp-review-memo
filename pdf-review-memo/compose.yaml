@@ -11,6 +11,8 @@ services:
       APP_HOST: 0.0.0.0
       APP_PORT: 8765
       DATA_DIR: /app/data
+      # A host .env may select Windows COM; containers use the Linux converter.
+      CONVERTER: ${DOCKER_CONVERTER:-libreoffice}
     volumes:
       - review-data:/app/data
     restart: unless-stopped

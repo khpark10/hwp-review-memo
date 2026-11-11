@@ -17,7 +17,7 @@ docker compose up -d
 docker compose exec review python scripts/show_password.py
 ```
 
-Windows 브라우저에서는 `http://localhost:8765`, Linux 서버에서는 `http://서버주소:8765`에 접속하고 마지막 명령으로 확인한 비밀번호를 입력한다. 첫 실행 때 비밀번호를 자동 생성해 `review-data` Docker 볼륨에 저장한다. 업로드·결과와 비밀번호는 컨테이너를 갱신해도 유지된다. `.env`는 선택 사항이며 서버 주소나 API 키를 바꾸려면 `.env.example`을 복사해 설정한다.
+Windows 브라우저에서는 `http://localhost:8765`, Linux 서버에서는 `http://서버주소:8765`에 접속하고 초기 비밀번호 `1q2w3e4r`를 입력한다. 접속 후 화면 위쪽의 **비밀번호 변경**에서 바로 바꾼다. 바꾼 비밀번호는 `review-data` Docker 볼륨에 해시로만 저장되며, 변경하면 다른 브라우저의 로그인은 끊긴다. 잊었다면 서버에서 `docker compose exec review python scripts/reset_password.py`로 초기 비밀번호로 되돌린다. `.env`의 `APP_PASSWORD`를 지정하면 그 값이 초기 비밀번호가 된다. 업로드·결과와 바꾼 비밀번호는 컨테이너를 갱신해도 유지된다. `.env`는 선택 사항이며 서버 주소나 API 키를 바꾸려면 `.env.example`을 복사해 설정한다.
 
 레지스트리 로그인 대신 GitHub Actions의 **Docker 이미지 설치 묶음**을 내려받아 `docker load`로 실행할 수도 있다. Windows 준비, 설치 묶음, 네트워크 점검은 [Docker 실행 안내](docs/DOCKER_WINDOWS.md)를 참고한다. PowerShell에서는 `./start.ps1`로 시작할 수 있다.
 
@@ -59,9 +59,22 @@ Windows에서는 `./start.ps1 -LocalBuild`, 갱신할 때는 `./update.ps1 -Loca
 | `MAX_UPLOAD_MB` | `100` | 원본 파일 크기 제한 |
 | `MAX_ZIP_MB` | `256` | HWPX 내부 항목 총 크기 제한 |
 | `MAX_PAGES` | `300` | 변환 PDF 페이지 수 제한 |
-| `RETENTION_HOURS` | `168` | 완료/취소/실패 결과의 보관 시간 |
+| `RETENTION_HOURS` | `0` | `0`: 수동 삭제 전까지 무제한 보관. 양수: 종료된 작업의 보관 시간(시간) |
 
-전체 설정은 `.env.example`과 `app/config.py`에 있다. 브라우저에서 모델, 서버 종류, 생각 단계, 확신 기준과 묶음 크기를 작업별로 고를 수 있다. LLM 주소와 API 키, 변환 명령은 서버 관리 설정이다. `off`일 때 출력 토큰 기본 상한은 2,000이며, 생각 단계가 높으면 상한을 늘린다. `LLM_MAX_TOKENS`로 직접 지정할 수 있다.
+전체 설정은 `.env.example`과 `app/config.py`에 있다. 브라우저에서 LLM 서버 주소, API 키, 모델, 서버 종류, 생각 단계, 확신 기준과 묶음 크기를 고르고 저장할 수 있다. `.env`의 LLM 설정은 처음 접속할 때의 기본값이며, 변환 명령은 서버 관리 설정이다. `LLM_MAX_TOKENS`로 출력 토큰 상한을 직접 지정할 수 있다.
+
+### 화면에서 vLLM · Ollama 서버 바꾸기
+
+1. **검토 설정**에서 서버 주소를 입력하거나 **로컬 vLLM**, **로컬 Ollama**를 누른다. 다른 PC의 서버는 해당 PC의 IP/호스트명과 포트를 입력한다.
+2. 서버 종류는 vLLM이면 **vLLM / OpenAI 호환**, Ollama이면 **Ollama**를 선택한다. OpenAI 호환 주소는 `/v1`까지 입력해도 된다.
+3. 인증이 필요하면 **API 키**를 펼쳐 입력한다. **연결 확인 · 모델 불러오기**를 누른 뒤 모델을 선택하거나 이름을 직접 입력한다. 연결 확인은 모델 목록만 조회하며 추론을 실행하지 않는다.
+4. **설정 저장**을 누른다. 검토 시작 시에도 현재 설정을 저장한다. 저장한 설정은 같은 브라우저 세션으로 새로고침·서비스 재시작 후 다시 사용한다. 다른 브라우저의 설정과는 분리되며 쿠키가 사라지거나 만료되면 새 세션이 된다.
+
+Docker Desktop의 로컬 서버 빠른 선택은 `host.docker.internal`을 조회해 얻은 호스트 IP와 8080(Strata), 8000(vLLM), 11434(Ollama) 포트를 제안한다. IP는 실행 환경에서 조회하며 특정 대역으로 고정하지 않는다. 실제 서버 포트에 맞춰 수정한다. Docker에서 `127.0.0.1`, `localhost`, `::1` 또는 `host.docker.internal`을 입력하면 연결 확인·저장 시 호스트 IP로 변환하고 변경된 주소를 표시한다. 네이티브 실행에서는 `127.0.0.1`을 그대로 사용한다. 서버가 호스트 루프백에만 바인딩되어 있거나 방화벽이 막으면 Docker에서 연결되지 않을 수 있다.
+
+Strata는 **vLLM / OpenAI 호환**을 선택한다. 일부 Strata 설정에서는 DNS rebinding 보호 때문에 `host.docker.internal` 호스트명을 HTTP 403으로 거부하지만 IP 주소를 통한 연결은 지원한다. 모델 목록 오류는 연결 실패·시간 초과·인증 거부·호스트명 차단·API 경로 오류로 나누어 표시한다.
+
+API 키는 데이터 볼륨에 저장하고 화면·작업 API·검토 JSON에는 반환하지 않는다. 같은 주소에서 입력 칸을 비워 두면 저장된 키를 유지하며, **저장된 API 키 제거**로 지울 수 있다. 다른 주소에는 이전 서버의 키를 자동 전달하지 않는다. 작업은 시작할 때의 주소·모델·키를 보관하므로, 나중에 설정을 바꾸어도 대기 중인 작업과 재시도는 원래 연결을 사용한다.
 
 ## 사용하는 흐름
 
@@ -150,16 +163,35 @@ examples/sample.hwpx 오류를 넣은 가상 문서
 | 요청 | 기능 |
 | --- | --- |
 | `POST /api/session` | 접근 비밀번호로 세션 생성 |
+| `PUT /api/password` | 현재 비밀번호 확인 후 접근 비밀번호 변경 (다른 세션 종료) |
 | `GET /api/config`, `/api/models` | 기본 설정, 사용 가능한 모델 |
+| `POST /api/models` | 입력한 서버 주소·종류·키로 저장 전 모델 목록 확인 |
+| `GET`, `PUT /api/llm-settings` | 현재 세션의 LLM 연결·검토 설정 조회·저장 (키 값은 반환하지 않음) |
 | `POST /api/jobs` | multipart `file`, JSON 문자열 `options`로 검토 등록 |
 | `GET /api/jobs`, `/api/jobs/{id}` | 내 작업과 상태·의견 조회 |
 | `POST /api/jobs/{id}/cancel`, `/retry` | 취소·재시도 |
 | `GET /api/jobs/{id}/files/pdf` | 옆 메모 PDF |
 | `GET /api/jobs/{id}/files/json` | 전체 검토 근거 JSON |
 | `GET /api/jobs/{id}/files/original` | 변환 PDF |
+| `GET /api/jobs/{id}/files/source` | 업로드한 원본 HWP/HWPX (검토 완료 전에도 다운로드 가능) |
 | `DELETE /api/jobs/{id}` | 완료된 원본·결과·캐시 삭제 |
 
-기본 저장 경로는 `data/jobs/<임의 ID>/`이며 원본, 작업 중간 파일, 로그, JSON, 결과 PDF를 보관한다. 삭제와 보관 기간 정리는 이 전용 작업 디렉터리에만 적용한다. 브라우저 세션이 만료되거나 쿠키를 지우면 이전 작업 소유권을 복구하는 계정 기능은 없다. 기본 보관 기간과 세션 수명은 7일이다.
+기본 저장 경로는 `data/jobs/<임의 ID>/`이며 원본, 작업 중간 파일, 로그, JSON, 결과 PDF를 보관한다. Docker에서는 `/app/data/jobs/<임의 ID>/`이며 Compose의 `review-data` 명명 볼륨에 저장된다. Windows 병행 구성의 실제 볼륨 이름은 `pdf-review-windows_review-data`다. Windows 소스 폴더에 `runs`를 만들지 않는다.
+
+| 작업 폴더 안의 파일 | 내용 |
+| --- | --- |
+| `source.hwp` / `source.hwpx` | 업로드한 원본 (본문 수정 없음) |
+| `work/source.pdf` | 변환 PDF |
+| `review.pdf` | 검토 의견이 펼쳐진 PDF |
+| `result.json` | 검토 근거와 결과 |
+
+파일은 검토 서버에 먼저 보관되며, 다운로드 버튼을 누르면 접속한 PC의 브라우저 다운로드 폴더（또는 사용자가 선택한 폴더）에 복사된다. 브라우저 다운로드 폴더와 서버의 데이터 볼륨은 별개다. 컨테이너를 재생성해도 같은 데이터 볼륨을 사용하면 문서는 유지된다. 볼륨 삭제는 문서를 삭제하므로 백업과 구분한다.
+
+`RETENTION_HOURS=0`이 기본값이며, 원본·중간 파일·결과를 수동 삭제 전까지 무제한 보관한다. 양수를 설정하면 마지막 변경 시각을 기준으로 종료된 작업을 자동 정리한다. 삭제와 정리는 이 전용 작업 디렉터리에만 적용한다. 무제한 보관 시 디스크 사용량을 관리해야 한다.
+
+로그인 세션 수명은 문서 보관과 별개로 7일이다. 브라우저 세션이 만료되거나 쿠키를 지우면 파일은 남아 있어도 이전 작업 소유권을 화면에서 복구하는 계정 기능은 없다.
+
+내부 로컬 LLM을 사용하는 경우 문서 내용과 검토 요청은 선택한 내부 서버로 보내며 외부 AI 서비스로 전송하지 않는다. 연결 주소를 외부 AI 서비스로 변경하면 이 내부 처리 조건이 적용되지 않는다. 내부 주소의 프록시가 실제로 로컬 모델만 사용하는지도 배포 관리자가 확인해야 한다.
 
 ## 시험
 

@@ -71,6 +71,9 @@ def formula_facts(lines):
                 unit = match['unit'] or money or ''
                 if money and match['unit'] in SCALE:
                     value *= SCALE[money]/SCALE[match['unit']]
+                elif unit == '%' and not money:
+                    # 산식의 좌변은 비율(0.31)로 계산되지만 문서의 우변은 백분율(31.1)로 적힌다.
+                    value *= 100
                 precision = len(match['rhs'].split('.')[1]) if '.' in match['rhs'] else 0
                 tolerance = Decimal('0.5')*(Decimal(10)**(-precision))
                 if abs(value-rhs) <= tolerance:
