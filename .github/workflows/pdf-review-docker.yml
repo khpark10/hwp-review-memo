@@ -68,7 +68,13 @@ jobs:
             sleep 1
           done
           if [ "$ready" != 1 ]; then docker logs pdf-review-smoke; exit 1; fi
-          docker exec pdf-review-smoke python -c 'import json,urllib.request; from pathlib import Path; password=Path("/app/data/access-password").read_text().strip(); data=json.dumps({"password":password}).encode(); request=urllib.request.Request("http://127.0.0.1:8765/api/session",data=data,headers={"Content-Type":"application/json"}); response=urllib.request.urlopen(request); assert response.status==200 and response.headers.get("Set-Cookie"); print("Container health, persistent password, and login passed.")'
+          password="$(docker exec pdf-review-smoke python scripts/show_password.py)"
+          test "$password" = 1q2w3e4r
+          wrong=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"password":"wrong"}' http://127.0.0.1:18765/api/session)
+          test "$wrong" = 401
+          curl -fsS -c cookies.txt -H 'Content-Type: application/json' -d "{\"password\":\"$password\"}" http://127.0.0.1:18765/api/session > /dev/null
+          curl -fsS -b cookies.txt http://127.0.0.1:18765/api/config | python3 -c 'import json,sys; assert json.load(sys.stdin)["password_default"] is True'
+          echo "Container health, initial password login, and default-password warning passed."
       - name: Log in to the private GitHub container registry
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
