@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import threading
 import time
 
 import httpx
@@ -9,6 +10,10 @@ import jsonschema
 from .config import ReviewOptions, Settings, normalize_server
 from .legacy.prompts import SYSTEM
 
+DEADLINE_MESSAGE = '빠른 검토의 시간 제한에 도달해 남은 범위는 검토하지 못했습니다(미검토).'
+# Do not start a request with less time left than this; it would only be cut off.
+MIN_REQUEST_SECONDS = 15
+
 
 class LLMError(RuntimeError):
     pass
@@ -16,6 +21,13 @@ class LLMError(RuntimeError):
 
 class Truncated(LLMError):
     """출력 토큰 상한에서 잘린 응답. 상한을 늘려 다시 물을 수 있다."""
+
+
+class DeadlineExceeded(LLMError):
+    """빠른 검토의 시간 제한. 더 이상 요청을 보내지 않는다."""
+
+    def __init__(self):
+        super().__init__(DEADLINE_MESSAGE)
 
 
 def base_url(server):
@@ -71,8 +83,12 @@ class LLMClient:
         self.progress = progress
         self.journal = journal
         self.calls = self.failed = self.cached = 0
-        self.last_usage = None
         self.unavailable = False
+        # Monotonic time after which no request is sent (fast review). None: no limit.
+        self.deadline = None
+        # ask() runs in several threads at once; this guards the cache, counters and logs.
+        self.lock = threading.Lock()
+        self.detect_lock = threading.Lock()
         self.cache_path = work/'llm-cache.json'
         try: self.cache = json.loads(self.cache_path.read_text('utf-8'))
         except (OSError, ValueError): self.cache = {}
@@ -95,17 +111,30 @@ class LLMClient:
     def detect(self):
         if self.unavailable: raise LLMError('내부 LLM 서버 연결 실패로 이 검토 범위를 완료하지 못했습니다.')
         if self.backend != 'auto': return
-        for backend, endpoint, key in [('ollama', '/api/tags', 'models'), ('openai', '/v1/models', 'data')]:
-            try:
-                response = self.client.get(endpoint, timeout=4)
-                response.raise_for_status()
-                if key in response.json():
-                    self.backend = backend
-                    return
-            except (httpx.HTTPError, ValueError):
-                pass
-        self.unavailable = True
-        raise LLMError('내부 LLM 서버 종류를 확인할 수 없습니다.')
+        with self.detect_lock:
+            if self.backend != 'auto': return
+            if self.unavailable: raise LLMError('내부 LLM 서버 연결 실패로 이 검토 범위를 완료하지 못했습니다.')
+            for backend, endpoint, key in [('ollama', '/api/tags', 'models'), ('openai', '/v1/models', 'data')]:
+                try:
+                    response = self.client.get(endpoint, timeout=4)
+                    response.raise_for_status()
+                    if key in response.json():
+                        self.backend = backend
+                        return
+                except (httpx.HTTPError, ValueError):
+                    pass
+            self.unavailable = True
+            raise LLMError('내부 LLM 서버 종류를 확인할 수 없습니다.')
+
+    def remaining(self):
+        """Seconds left before the fast-review deadline, or None without a deadline."""
+        return None if self.deadline is None else self.deadline - time.monotonic()
+
+    def request_timeout(self):
+        left = self.remaining()
+        if left is None: return self.settings.llm_timeout
+        if left < MIN_REQUEST_SECONDS: raise DeadlineExceeded()
+        return min(self.settings.llm_timeout, left)
 
     @property
     def reasoning(self):
@@ -134,10 +163,14 @@ class LLMClient:
                 last_truncate = str(exc)
                 if attempt + 1 < len(ceilings) and ceiling < 65536:
                     continue
-                raise LLMError(last_truncate + ' 생각 단계를 낮추거나 LLM_MAX_TOKENS로 상한을 지정할 수 있습니다.') from None
+                error = LLMError(last_truncate + ' 생각 단계를 낮추거나 LLM_MAX_TOKENS로 상한을 지정할 수 있습니다.')
+                error.usage = getattr(exc, 'usage', None)
+                raise error from None
         raise LLMError(last_truncate or '모델 응답을 받지 못했습니다.')
 
     def _post(self, user, schema, budget):
+        """Return (content, usage). Thread-safe: no per-call state is kept on self."""
+        timeout = self.request_timeout()
         think = {'off': False, 'on': True}.get(self.options.think, self.options.think)
         messages = [{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': user}]
         if self.backend == 'ollama':
@@ -153,7 +186,7 @@ class LLMClient:
             payload['chat_template_kwargs'] = {'enable_thinking': think is not False}
             if isinstance(think, str) and think in ('minimal', 'low', 'medium', 'high', 'xhigh', 'max'):
                 payload['reasoning_effort'] = think
-        with self.client.stream('POST', endpoint, json=payload) as response:
+        with self.client.stream('POST', endpoint, json=payload, timeout=timeout) as response:
             if response.status_code >= 400:
                 if response.status_code in (401,403,404): self.unavailable = True
                 raise LLMError(f'LLM HTTP {response.status_code}: 서버 설정과 모델 이름을 확인하세요.')
@@ -164,58 +197,72 @@ class LLMClient:
         value = json.loads(data)
         if self.backend == 'ollama':
             if value.get('done_reason') == 'length': raise Truncated('모델 응답이 출력 길이 제한으로 잘렸습니다.')
-            return value['message']['content']
+            return value['message']['content'], None
         choice = value['choices'][0]
-        self.last_usage = value.get('usage')
         if choice.get('finish_reason') in ('length', 'content_filter'):
             usage = value.get('usage') or {}
             details = usage.get('completion_tokens_details') or {}
             detail = f"출력 {usage.get('completion_tokens') or '?'}/{budget} 토큰"
             if details.get('reasoning_tokens'):
                 detail += f" (그중 생각 {details['reasoning_tokens']})"
-            raise Truncated(f'응답이 {detail}에서 잘렸습니다.')
+            error = Truncated(f'응답이 {detail}에서 잘렸습니다.')
+            error.usage = value.get('usage')
+            raise error
         content = choice['message']['content']
-        return content.split('</think>', 1)[-1].strip()
+        return content.split('</think>', 1)[-1].strip(), value.get('usage')
 
     def ask(self, task, user, schema, expected_ids=None,max_tokens=None):
-        raw = json.dumps([self.settings.llm_server, self.options.model_dump(), task, SYSTEM, user, schema,max_tokens], ensure_ascii=False)
+        # The review mode changes which requests are made, not their answers; keep it out of the cache key.
+        raw = json.dumps([self.settings.llm_server, self.options.model_dump(exclude={'mode'}), task, SYSTEM, user, schema,max_tokens], ensure_ascii=False)
         key = hashlib.sha256(raw.encode()).hexdigest()
-        if key in self.cache:
+        with self.lock:
+            cached = self.cache.get(key)
+        if cached is not None:
             try:
-                value = self.validate(self.cache[key], schema, expected_ids)
-                self.cached += 1
+                value = self.validate(cached, schema, expected_ids)
+                with self.lock: self.cached += 1
                 self.log(task, 0, 0.0, None, cached=True, prompt_chars=len(user))
                 return value
             except (ValueError, jsonschema.ValidationError):
-                self.cache.pop(key)
+                with self.lock: self.cache.pop(key, None)
         last = ''
         for attempt in range(self.settings.llm_retries+1):
             start = time.monotonic()
+            usage = None
             try:
-                self.calls += 1
+                self.request_timeout()  # raises DeadlineExceeded before a call is counted
+                with self.lock: self.calls += 1
                 self.progress('llm', f'{task} 응답 대기 중')
                 self.log(task, attempt, 0.0, None, phase='start', prompt_chars=len(user))
-                content = self.request(user, schema,max_tokens)
+                content, usage = self.request(user, schema,max_tokens)
                 value = self.validate(json.loads(content), schema, expected_ids)
-                self.cache[key] = value
-                temporary = self.cache_path.with_suffix('.tmp')
-                temporary.write_text(json.dumps(self.cache, ensure_ascii=False), 'utf-8')
-                temporary.replace(self.cache_path)
+                with self.lock:
+                    self.cache[key] = value
+                    temporary = self.cache_path.with_suffix('.tmp')
+                    temporary.write_text(json.dumps(self.cache, ensure_ascii=False), 'utf-8')
+                    temporary.replace(self.cache_path)
                 self.log(task, attempt, time.monotonic()-start, None, prompt_chars=len(user),
-                         response_chars=len(content), usage=self.last_usage)
+                         response_chars=len(content), usage=usage)
                 return value
+            except DeadlineExceeded:
+                raise
             except (httpx.HTTPError, ValueError, KeyError, TypeError, jsonschema.ValidationError, LLMError) as exc:
                 if isinstance(exc,(httpx.ConnectError,httpx.ConnectTimeout)): self.unavailable=True
+                usage = usage or getattr(exc, 'usage', None)
                 last = str(exc)[:300].replace(self.settings.llm_api_key, '[redacted]') if self.settings.llm_api_key else str(exc)[:300]
-                self.log(task, attempt, time.monotonic()-start, last, prompt_chars=len(user), usage=self.last_usage)
-        self.failed += 1
+                self.log(task, attempt, time.monotonic()-start, last, prompt_chars=len(user), usage=usage)
+                # A timeout caused by the fast-review deadline is the deadline, not a model failure.
+                left = self.remaining()
+                if left is not None and left < MIN_REQUEST_SECONDS:
+                    raise DeadlineExceeded() from None
+        with self.lock: self.failed += 1
         raise LLMError(f'{task}: 유효한 전체 응답을 받지 못했습니다. {last}')
 
     def log(self, task, attempt, seconds, error, **extra):
         record = {'at': time.strftime('%H:%M:%S'), 'task': task, 'attempt': attempt,
                   'seconds': round(seconds, 2), 'error': error, 'model': self.options.model}
         record.update({k: v for k, v in extra.items() if v is not None})
-        with (self.work/'llm-log.jsonl').open('a', encoding='utf-8') as stream:
+        with self.lock, (self.work/'llm-log.jsonl').open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(record, ensure_ascii=False)+'\n')
         if self.journal:
             self.journal.emit('llm', **record)

@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     llm_retries: int = Field(1, ge=0, le=3)
     keep_medium: bool = False
     chunk_lines: int = Field(60, ge=10, le=100)
+    # fast: typos/contradictions + program-only numeric checks under a time limit; full: no limit.
+    review_mode: Literal['fast', 'full'] = 'fast'
+    # Minutes from job start after which a fast review sends no more LLM requests (PDF output follows).
+    fast_review_minutes: int = Field(25, ge=1, le=240)
+    # Independent LLM requests sent at once. Each request is the same as when sent alone.
+    llm_concurrency: int = Field(4, ge=1, le=16)
     converter: Literal['libreoffice', 'command', 'hwp-com'] = 'libreoffice'
     converter_command: str = ''
     converter_timeout: int = Field(180, ge=5, le=1800)
@@ -43,7 +49,7 @@ class Settings(BaseSettings):
     def public(self):
         return {k: getattr(self, k) for k in (
             'llm_server', 'llm_model', 'llm_backend', 'llm_think', 'keep_medium',
-            'chunk_lines', 'max_upload_mb', 'max_pages', 'retention_hours',
+            'chunk_lines', 'max_upload_mb', 'max_pages', 'retention_hours', 'review_mode', 'fast_review_minutes',
         )}
 
 
@@ -78,6 +84,7 @@ class ReviewOptions(BaseModel):
     think: Literal['off', 'on', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] = 'off'
     keep_medium: bool = False
     chunk_lines: int = Field(60, ge=10, le=100)
+    mode: Literal['fast', 'full'] = 'fast'
 
     @field_validator('server')
     @classmethod

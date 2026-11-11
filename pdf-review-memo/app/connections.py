@@ -21,7 +21,7 @@ def defaults(settings):
     return dict(server=normalize_server(settings.llm_server), model=settings.llm_model,
                 backend=settings.llm_backend, think=settings.llm_think,
                 keep_medium=settings.keep_medium, chunk_lines=settings.chunk_lines,
-                api_key=settings.llm_api_key)
+                mode=settings.review_mode, api_key=settings.llm_api_key)
 
 
 def resolve(settings, saved, selected: LLMConnection):

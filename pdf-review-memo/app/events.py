@@ -5,6 +5,7 @@
 SQLite의 jobs 행이 기준이고, 이 파일은 그 사이에 무슨 일이 있었는지를 남긴다.
 """
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -15,14 +16,17 @@ class EventLog:
         self.seq = 0
         self.started = time.monotonic()
         self._stream = path.open('a', encoding='utf-8')
+        # LLM requests run in parallel threads; keep seq numbers and lines intact.
+        self._lock = threading.Lock()
 
     def emit(self, event, **fields):
-        self.seq += 1
-        record = {'seq': self.seq, 'kind': event, 'at': time.strftime('%H:%M:%S'),
-                  'elapsed': round(time.monotonic() - self.started, 1)}
-        record.update(fields)
-        self._stream.write(json.dumps(record, ensure_ascii=False) + '\n')
-        self._stream.flush()
+        with self._lock:
+            self.seq += 1
+            record = {'seq': self.seq, 'kind': event, 'at': time.strftime('%H:%M:%S'),
+                      'elapsed': round(time.monotonic() - self.started, 1)}
+            record.update(fields)
+            self._stream.write(json.dumps(record, ensure_ascii=False) + '\n')
+            self._stream.flush()
         return record
 
     def close(self):

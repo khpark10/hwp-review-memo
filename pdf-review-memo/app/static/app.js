@@ -35,6 +35,7 @@ function applyPreferences(value){
   savedConnection=value;$('llm-server').value=value.server;$('model').value=value.model;
   $('backend').value=value.backend;$('think').value=value.think;
   $('keep-medium').checked=value.keep_medium;$('chunk-lines').value=value.chunk_lines;
+  for(const radio of document.querySelectorAll('input[name=review-mode]'))radio.checked=radio.value===(value.mode||'fast');
   $('llm-api-key').value='';$('clear-api-key').checked=false;
   $('settings-state').textContent=value.saved?'저장됨':'기본값 적용';updateKeyStatus();
 }
@@ -55,8 +56,10 @@ function connectionValues(){
 function reviewValues(){
   if(!$('model').reportValidity()||!$('chunk-lines').reportValidity())throw new Error('검토 모델과 묶음 크기를 확인하세요.');
   return {...connectionValues(),model:$('model').value.trim(),think:$('think').value,
-    keep_medium:$('keep-medium').checked,chunk_lines:Number($('chunk-lines').value)};
+    keep_medium:$('keep-medium').checked,chunk_lines:Number($('chunk-lines').value),mode:reviewMode()};
 }
+function reviewMode(){const checked=document.querySelector('input[name=review-mode]:checked');return checked?checked.value:'fast'}
+const MODE_LABEL={fast:'빠른 검토',full:'정밀 검토'};
 function updateKeyStatus(){
   const server=$('llm-server').value.trim().replace(/\/+$/,'');
   const hasKey=Boolean(savedConnection&&server===savedConnection.server&&savedConnection.has_api_key);
@@ -69,6 +72,7 @@ function settingsChanged(connection=false){
 }
 for(const id of ['llm-server','backend','llm-api-key','clear-api-key'])$(id).addEventListener('input',()=>settingsChanged(true));
 for(const id of ['model','think','keep-medium','chunk-lines'])$(id).addEventListener('input',()=>settingsChanged());
+for(const radio of document.querySelectorAll('input[name=review-mode]'))radio.addEventListener('change',()=>settingsChanged());
 for(const kind of ['default','strata','vllm','ollama'])$('preset-'+kind).addEventListener('click',()=>{
   $('llm-server').value=kind==='default'?config.llm_server:`http://${localLlmHost}:${kind==='ollama'?11434:kind==='strata'?8080:8000}`;
   $('backend').value=kind==='default'?config.llm_backend:kind==='ollama'?'ollama':'openai';
@@ -125,12 +129,12 @@ $('refresh-models').addEventListener('click',async()=>{
   }catch(error){if(revision===connectionRevision){$('model-status').textContent=error.message;$('model-status').classList.add('error-text')}}
   finally{button.disabled=false}
 });
-async function refreshJobs(){const values=await api('/api/jobs');if(!values.length){$('job-list').replaceChildren(node('div','empty-state','아직 맡긴 문서가 없습니다. 첫 문서를 올려 검토를 시작해 보세요.'));return}$('job-list').replaceChildren(...values.map(value=>{const row=node('button','job-row');row.style.width='100%';row.style.textAlign='left';row.append(node('span','doc-icon',value.kind.toUpperCase()));const main=node('span','job-row-main');main.append(node('strong','',value.filename),node('small','',new Date(value.created*1000).toLocaleString('ko-KR')+' · '+value.options.model));row.append(main,node('span','status '+stateClass(value.status),labels[value.status]||value.status),node('span','muted','→'));row.addEventListener('click',()=>openJob(value.id));return row}))}
+async function refreshJobs(){const values=await api('/api/jobs');if(!values.length){$('job-list').replaceChildren(node('div','empty-state','아직 맡긴 문서가 없습니다. 첫 문서를 올려 검토를 시작해 보세요.'));return}$('job-list').replaceChildren(...values.map(value=>{const row=node('button','job-row');row.style.width='100%';row.style.textAlign='left';row.append(node('span','doc-icon',value.kind.toUpperCase()));const main=node('span','job-row-main');main.append(node('strong','',value.filename),node('small','',new Date(value.created*1000).toLocaleString('ko-KR')+' · '+(MODE_LABEL[value.options.mode]||'정밀 검토')+' · '+value.options.model));row.append(main,node('span','status '+stateClass(value.status),labels[value.status]||value.status),node('span','muted','→'));row.addEventListener('click',()=>openJob(value.id));return row}))}
 $('refresh-jobs').addEventListener('click',()=>refreshJobs().catch(error=>toast(error.message)));
 async function openJob(id){clearTimeout(timer);page=1;selected='';if(location.hash!=='#job='+id)history.replaceState(null,'','#job='+id);$('home-view').hidden=true;$('job-view').hidden=false;$('detail-card').hidden=false;resetDetail();try{job=await api('/api/jobs/'+id);renderJob();pollDetail();if(!terminal.has(job.status))timer=setTimeout(poll,1200)}catch(error){toast(error.message)}}
 async function poll(){try{const latest=await api('/api/jobs/'+job.id);job=latest;renderJob();if(!terminal.has(job.status))timer=setTimeout(poll,1500);else pollDetail()}catch(error){toast(error.message)}}
 $('back').addEventListener('click',()=>{clearTimeout(timer);clearTimeout(detailTimer);history.replaceState(null,'',location.pathname);$('home-view').hidden=false;$('job-view').hidden=true;refreshJobs().catch(error=>toast(error.message))});
-function renderJob(){$('download-source').href=`/api/jobs/${job.id}/files/source`;$('download-source').setAttribute('download','');$('download-source').hidden=false;$('job-name').textContent=job.filename;$('job-model').textContent=job.options.model+' · 생각 '+job.options.think;$('job-status').textContent=labels[job.status]||job.status;$('job-status').className='status '+stateClass(job.status);const finished=terminal.has(job.status);$('cancel').hidden=finished;$('retry').hidden=!finished||job.status==='done';$('delete').hidden=!finished;$('progress-card').hidden=finished&&Boolean(job.result);$('progress-message').textContent=job.message;$('progress-number').textContent=job.progress+'%';$('progress-fill').style.width=job.progress+'%';const stage=job.stage==='llm'||job.stage==='locating'?'reviewing':job.stage;document.querySelectorAll('[data-stage]').forEach(el=>el.classList.toggle('active',el.dataset.stage===stage));$('job-error').hidden=job.status!=='failed';$('job-error').textContent=job.error||job.message;const result=job.result;$('results').hidden=!result;$('download-pdf').hidden=!result;$('warnings').hidden=!result;if(!result)return;const notes=[...result.warnings,...result.scope_notes];$('warning-title').textContent=(result.warnings.length?'확인이 필요한 항목 '+result.warnings.length+'건 · ':'')+'검토 범위 안내';$('warning-list').replaceChildren(...notes.map(note=>node('li','',note)));$('memo-count').textContent='검토 의견 '+result.findings.length+'건';for(const [id,type]of[['download-pdf','pdf'],['download-json','json'],['download-original','original']]){$(id).href=`/api/jobs/${job.id}/files/${type}`;$(id).setAttribute('download','')}renderNumericHistory();renderPage();renderMemos()}
+function renderJob(){$('download-source').href=`/api/jobs/${job.id}/files/source`;$('download-source').setAttribute('download','');$('download-source').hidden=false;$('job-name').textContent=job.filename;$('job-model').textContent=(MODE_LABEL[job.options.mode]||'정밀 검토')+' · '+job.options.model+' · 생각 '+job.options.think;$('job-status').textContent=labels[job.status]||job.status;$('job-status').className='status '+stateClass(job.status);const finished=terminal.has(job.status);$('cancel').hidden=finished;$('retry').hidden=!finished||job.status==='done';$('delete').hidden=!finished;$('progress-card').hidden=finished&&Boolean(job.result);$('progress-message').textContent=job.message;$('progress-number').textContent=job.progress+'%';$('progress-fill').style.width=job.progress+'%';const stage=job.stage==='llm'||job.stage==='locating'?'reviewing':job.stage;document.querySelectorAll('[data-stage]').forEach(el=>el.classList.toggle('active',el.dataset.stage===stage));$('job-error').hidden=job.status!=='failed';$('job-error').textContent=job.error||job.message;const result=job.result;$('results').hidden=!result;$('download-pdf').hidden=!result;$('warnings').hidden=!result;if(!result)return;const notes=[...result.warnings,...result.scope_notes];$('warning-title').textContent=(result.warnings.length?'확인이 필요한 항목 '+result.warnings.length+'건 · ':'')+'검토 범위 안내';$('warning-list').replaceChildren(...notes.map(note=>node('li','',note)));$('memo-count').textContent='검토 의견 '+result.findings.length+'건';for(const [id,type]of[['download-pdf','pdf'],['download-json','json'],['download-original','original']]){$(id).href=`/api/jobs/${job.id}/files/${type}`;$(id).setAttribute('download','')}renderNumericHistory();renderPage();renderMemos()}
 function renderPage(){if(!job.result)return;const total=job.result.pages.length;page=Math.max(1,Math.min(page,total));$('page-label').textContent=`${page} / ${total}`;$('prev-page').disabled=page===1;$('next-page').disabled=page===total;const image=`/api/jobs/${job.id}/pages/${page}.png`;if($('page-image').getAttribute('src')!==image)$('page-image').src=image;const [width,height]=job.result.pages[page-1];const svg=$('location-overlay');svg.setAttribute('viewBox',`0 0 ${width} ${height}`);svg.replaceChildren();const found=job.result.findings.find(f=>f.id===selected&&f.page===page);if(found)for(const box of found.rects){const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');rect.setAttribute('x',box[0]-2);rect.setAttribute('y',box[1]-2);rect.setAttribute('width',box[2]-box[0]+4);rect.setAttribute('height',box[3]-box[1]+4);rect.setAttribute('fill','none');rect.setAttribute('stroke',colors[found.kind]||'#775bb6');rect.setAttribute('stroke-width','2');svg.append(rect)}}
 function renderMemos(){if(!job.result)return;const search=$('memo-search').value.trim().toLowerCase();const values=job.result.findings.filter(f=>(!$('filter-kind').value||f.kind===$('filter-kind').value)&&(!$('current-page-only').checked||f.page===page)&&(!search||(f.quote+' '+f.comment).toLowerCase().includes(search)));$('memo-list').replaceChildren(...values.map(f=>{const card=node('button','memo-card'+(selected===f.id?' selected':''));card.style.setProperty('--memo-color',colors[f.kind]||'#775bb6');const header=node('div','memo-card-header');header.append(node('span','memo-id',f.id),node('strong','',f.kind),node('small','',f.page?f.page+'쪽':'위치 확인 필요'));card.append(header,node('div','memo-quote',f.quote||'관련 항목의 원문을 확인하세요.'),node('p','memo-body',f.comment));if(f.context_judgment)card.append(node('p','memo-judgment','문맥 판단 · '+f.context_judgment));card.append(node('p','memo-source',f.source));card.addEventListener('click',()=>{selected=f.id;if(f.page)page=f.page;renderPage();renderMemos();if(!f.page)toast('정확한 위치를 확정하지 못한 의견입니다. 다운로드 PDF의 별도 의견 페이지에서 확인할 수 있습니다.')});return card}));if(!values.length)$('memo-list').append(node('div','empty-state','표시할 검토 의견이 없습니다.'))}
 for(const id of ['filter-kind','current-page-only'])$(id).addEventListener('change',renderMemos);$('memo-search').addEventListener('input',renderMemos);
@@ -157,13 +161,29 @@ function liveElapsed() {
   return last.elapsed + (Date.now() - detailStartAt) / 1000;
 }
 
+// 빠른 검토는 시작 이벤트의 time_limit_seconds까지 남은 시간을 보여 준다.
+function timeLimitLeft() {
+  const start = detailEvents.find(e => e.kind === 'run');
+  if (!start || !start.time_limit_seconds) return null;
+  return Math.max(0, start.time_limit_seconds - liveElapsed());
+}
+
+function showTimeLimit() {
+  const left = timeLimitLeft();
+  $('detail-limit-box').hidden = left == null;
+  if (left != null) $('detail-limit').textContent = terminal.has(job ? job.status : '') ? '—' : elapsedText(left);
+  return left;
+}
+
 function startClock() {
   clearInterval(detailClock);
   if (!job) return;
   detailClock = setInterval(() => {
     if (!job || terminal.has(job.status)) { clearInterval(detailClock); detailClock = null; return; }
     $('detail-elapsed').textContent = elapsedText(liveElapsed());
-    const remaining = estimateRemaining(detailEvents);
+    const limitLeft = showTimeLimit();
+    let remaining = estimateRemaining(detailEvents);
+    if (remaining != null && limitLeft != null) remaining = Math.min(remaining, limitLeft);
     if (remaining != null) $('detail-eta').textContent = elapsedText(remaining);
     const starts = detailEvents.filter(e => e.kind === 'llm' && e.phase === 'start');
     const lastStart = starts[starts.length - 1];
@@ -238,7 +258,9 @@ function renderDetail() {
   const lastEvent = events[events.length - 1];
   const elapsed = liveElapsed();
   $('detail-elapsed').textContent = elapsedText(elapsed);
-  const remaining = terminal.has(job.status) ? 0 : estimateRemaining(events);
+  const limitLeft = showTimeLimit();
+  let remaining = terminal.has(job.status) ? 0 : estimateRemaining(events);
+  if (remaining != null && limitLeft != null) remaining = Math.min(remaining, limitLeft);
   $('detail-eta').textContent = terminal.has(job.status) ? '—' : (remaining == null ? '계산 중' : elapsedText(remaining));
 
   const llmDone = events.filter(e => e.kind === 'llm' && e.phase !== 'start');
@@ -324,7 +346,7 @@ function renderDetail() {
   pre.replaceChildren(...logLines.map(e => {
     const line = node('span', e.kind === 'end' && e.status === 'failed' ? 'err' : (e.kind === 'stage' ? 'ev' : 't'));
     let text = '[' + (e.at || '') + '] ';
-    if (e.kind === 'run') text += '▶ 시작 · ' + e.filename + ' · 모델 ' + e.model + ' · 변환기 ' + e.converter + ' · ' + (e.source_kind || '');
+    if (e.kind === 'run') text += '▶ 시작 · ' + (MODE_LABEL[e.mode] || '정밀 검토') + (e.time_limit_seconds ? ' (제한 ' + Math.round(e.time_limit_seconds / 60) + '분)' : '') + ' · ' + e.filename + ' · 모델 ' + e.model + ' · 변환기 ' + e.converter + ' · ' + (e.source_kind || '');
     else if (e.kind === 'stage') text += e.stage + ' · ' + e.message + ' (' + (e.percent != null ? e.percent + '%' : '') + ')';
     else if (e.kind === 'document') text += '본문 ' + e.lines + '행 · 표 ' + e.tables + '개';
     else if (e.kind === 'findings') text += '의견 ' + e.count + '건 정리';

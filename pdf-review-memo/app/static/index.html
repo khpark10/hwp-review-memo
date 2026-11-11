@@ -11,6 +11,7 @@
       <section class="card upload-card"><div class="card-heading"><h2>새 문서 검토</h2><span class="muted">HWP · HWPX</span></div><label class="dropzone" id="dropzone" for="file"><span class="upload-symbol">↥</span><strong id="file-title">문서를 여기에 놓아주세요</strong><span id="file-description">또는 눌러서 파일 선택</span><span class="file-limit" id="upload-limit">한 번에 문서 1개</span><input type="file" id="file" accept=".hwp,.hwpx"></label><div class="upload-bottom"><p>결과는 오른쪽 메모가 펼쳐진 PDF로 제공됩니다.</p><button class="primary" id="start" disabled>검토 시작 <span>→</span></button></div><div class="storage-note"><strong>보관과 다운로드</strong><p id="retention-note">문서 보관 설정을 확인하고 있습니다.</p><p>다운로드 버튼을 누르면 내 PC의 브라우저 다운로드 폴더에 저장됩니다.</p></div></section>
       <section class="card settings-card">
         <div class="card-heading"><h2>검토 설정</h2><span class="mini-label" id="settings-state">기본값 적용</span></div>
+        <fieldset class="mode-choice"><legend>검토 방식</legend><label class="mode-option"><input type="radio" name="review-mode" value="fast" checked><span><strong>빠른 검토</strong><small>30분 이내 · 오탈자·앞뒤 모순 우선 · 수치는 프로그램 계산만</small></span></label><label class="mode-option"><input type="radio" name="review-mode" value="full"><span><strong>정밀 검토</strong><small>시간 제한 없음 · 수치 문맥까지 LLM이 판정</small></span></label></fieldset>
         <div class="connection-presets" aria-label="서버 주소 빠른 선택"><button class="preset-button" id="preset-default" type="button">기본 서버</button><button class="preset-button" id="preset-strata" type="button">로컬 Strata</button><button class="preset-button" id="preset-vllm" type="button">로컬 vLLM</button><button class="preset-button" id="preset-ollama" type="button">로컬 Ollama</button></div>
         <label class="field" for="llm-server">LLM 서버 주소<input id="llm-server" type="url" placeholder="http://서버주소:포트" maxlength="2048" required spellcheck="false" autocomplete="off"></label>
         <p class="connection-help" id="server-help"></p>
@@ -36,6 +37,7 @@
       <div class="detail-grid">
         <div class="detail-stat"><span>경과</span><strong id="detail-elapsed">0:00</strong></div>
         <div class="detail-stat"><span>남은 예상</span><strong id="detail-eta">—</strong></div>
+        <div class="detail-stat" id="detail-limit-box" hidden><span>시간 제한까지</span><strong id="detail-limit">—</strong></div>
         <div class="detail-stat"><span>LLM 호출</span><strong id="detail-calls">0</strong></div>
         <div class="detail-stat"><span>캐시 재사용</span><strong id="detail-cached">0</strong></div>
         <div class="detail-stat"><span>발견 의견</span><strong id="detail-findings">0</strong></div>

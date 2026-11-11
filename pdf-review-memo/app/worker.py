@@ -35,8 +35,12 @@ def run(job_id,settings=None):
         journal.emit('stage',stage=stage,message=message,percent=last_percent)
     client=None
     try:
+        fast=options.mode=='fast'
+        # 빠른 검토의 제한 시간은 변환을 포함한 작업 시작부터 센다. 이후 위치 확인·PDF 작성만 남는다.
+        limit=settings.fast_review_minutes*60 if fast else None
         journal.emit('run',filename=job['filename'],source_kind=job['kind'],model=options.model,
-                     backend=options.backend,server=settings.llm_server,think=options.think,converter=settings.converter)
+                     backend=options.backend,server=settings.llm_server,think=options.think,converter=settings.converter,
+                     mode=options.mode,time_limit_seconds=limit,concurrency=settings.llm_concurrency)
         progress('converting','문서를 PDF로 변환하는 중',5)
         source=directory/('source.'+job['kind'])
         pdf=convert(source,work,settings)
@@ -44,6 +48,7 @@ def run(job_id,settings=None):
         document=extract_document(source,job['kind'],pdf)
         (work/'full.txt').write_text('\n'.join(document.lines),'utf-8')
         client=LLMClient(settings,options,work,lambda stage,message: progress(stage,message),journal)
+        if limit: client.deadline=journal.started+limit
         progress('reviewing','규칙과 수치를 검사하는 중',30)
         journal.emit('document',lines=len(document.lines),tables=len(document.tables),
                      warnings=list(document.warnings))
@@ -51,7 +56,8 @@ def run(job_id,settings=None):
             journal.emit('finding',id=finding.id,memo_kind=finding.kind,line=finding.line,
                          quote=finding.quote[:200],comment=finding.comment[:400],source=finding.source,
                          count=1)
-        findings,report=review(document,client,options,progress,settings.max_findings,note_finding)
+        findings,report=review(document,client,options,progress,settings.max_findings,note_finding,
+                               concurrency=settings.llm_concurrency)
         journal.emit('findings',count=len(findings),warnings=list(report['warnings']),
                      coverage=report['coverage'])
         report['scope_notes']=document.warnings

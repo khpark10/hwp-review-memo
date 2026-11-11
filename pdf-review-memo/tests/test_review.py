@@ -32,12 +32,12 @@ def test_reasoning_budget_escalates_when_truncated(tmp_path,think,expect_escalat
     def fake_post(user,schema,budget):
         ceilings.append(budget)
         if len(ceilings)==1: raise Truncated('잘림')
-        return '{}'
+        return '{}',None
     client.backend='openai'
     client.detect=lambda: None
     client._post=fake_post
     if expect_escalation:
-        assert client.request('u',{})=='{}'
+        assert client.request('u',{})==('{}',None)
         assert len(ceilings)==2 and ceilings[1]>ceilings[0]
     else:
         # 생각 단계를 끄면 늘릴 여지가 없으므로 바로 실패한다.

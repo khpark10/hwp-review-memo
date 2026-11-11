@@ -167,6 +167,26 @@ def test_complete_upload_review_download(mock_llm,tmp_path):
         assert client.get('/api/jobs/'+job['id']+'/files/../../x').status_code!=200
 
 
+@pytest.mark.parametrize(('mode','limit'),[('fast',25*60),('full',None)])
+def test_review_mode_is_saved_and_sets_the_time_limit(mock_llm,tmp_path,mode,limit):
+    url,_=mock_llm
+    settings=settings_for(tmp_path,url)
+    with TestClient(create_app(settings)) as client:
+        login(client)
+        assert client.get('/api/llm-settings').json()['mode']=='fast'
+        preferences=client.get('/api/llm-settings').json()
+        saved=client.put('/api/llm-settings',json={k:preferences[k] for k in ('server','backend','model','think','keep_medium','chunk_lines')}|{'mode':mode})
+        assert saved.status_code==200 and saved.json()['mode']==mode
+        job=submit(client).json()
+        assert job['options']['mode']==mode
+        assert run(job['id'],settings)
+        events=[json.loads(line) for line in (Store(settings.data_dir).directory(job['id'])/'events.jsonl').read_text('utf-8').splitlines()]
+        start=next(e for e in events if e['kind']=='run')
+        assert start['mode']==mode and start['time_limit_seconds']==limit
+        result=client.get('/api/jobs/'+job['id']+'/files/json').json()
+        assert result['coverage']['mode']==mode and result['coverage']['text_completed']>0
+
+
 def test_missing_llm_results_are_explicitly_partial_and_retryable(mock_llm,tmp_path):
     url,state=mock_llm
     state['bad_findings']=True
