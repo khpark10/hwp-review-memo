@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import secrets
 from pathlib import Path
 import sys
 import time
@@ -25,8 +26,13 @@ def settings_for(tmp_path,url='http://127.0.0.1:1',**values):
                     converter='command',converter_command=json.dumps([sys.executable,str(ROOT/'tests/fake_converter.py'),'{input}','{output}']),**values)
 
 
-def login(client,password=''):
-    assert client.post('/api/session',json={'password':password}).status_code==200
+def login(client,password='',username=None):
+    if username is None:
+        # Independent clients now represent distinct persistent accounts.
+        username='user-'+secrets.token_hex(6)
+        password=password if len(password)>=8 and password!=DEFAULT_PASSWORD else 'Test-user-password!'
+        client.app.state.accounts.create(username,password)
+    assert client.post('/api/session',json={'username':username,'password':password}).status_code==200
 
 
 def submit(client,name='sample.hwpx',body=None):
@@ -44,7 +50,7 @@ def test_auth_owner_isolation_and_secrets_not_returned(tmp_path):
     app=create_app(settings_for(tmp_path,app_password='secret',llm_api_key='hidden-value'))
     with TestClient(app) as a,TestClient(app) as b:
         assert a.get('/api/jobs').status_code==401
-        assert a.post('/api/session',json={'password':'wrong'}).status_code==401
+        assert a.post('/api/session',json={'username':'admin','password':'wrong'}).status_code==401
         login(a,'secret');login(b,'secret')
         job=submit(a).json()
         assert b.get('/api/jobs/'+job['id']).status_code==404
@@ -64,8 +70,8 @@ def test_default_password_change_keeps_own_session_and_ends_others(tmp_path):
     with TestClient(app) as a,TestClient(app) as b,TestClient(app) as anonymous:
         config=anonymous.get('/api/config').json()
         assert config['password_required'] and not config['authenticated'] and not config['password_default']
-        assert anonymous.post('/api/session',json={'password':'wrong'}).status_code==401
-        login(a,DEFAULT_PASSWORD);login(b,DEFAULT_PASSWORD)
+        assert anonymous.post('/api/session',json={'username':'admin','password':'wrong'}).status_code==401
+        login(a,DEFAULT_PASSWORD,'admin');login(b,DEFAULT_PASSWORD,'admin')
         assert a.get('/api/config').json()['password_default'] is True
         job=submit(a).json()
         assert change_password(anonymous,DEFAULT_PASSWORD,'new-secret-1').status_code==401
@@ -76,14 +82,15 @@ def test_default_password_change_keeps_own_session_and_ends_others(tmp_path):
         assert a.get('/api/jobs/'+job['id']).status_code==200
         assert a.get('/api/config').json()['password_default'] is False
         assert b.get('/api/jobs').status_code==401
-        assert b.post('/api/session',json={'password':DEFAULT_PASSWORD}).status_code==401
-        login(b,'new-secret-1')
+        assert b.post('/api/session',json={'username':'admin','password':DEFAULT_PASSWORD}).status_code==401
+        login(b,'new-secret-1','admin')
         assert b.get('/api/jobs').status_code==200
-    stored=(tmp_path/'data'/'access-password.json').read_text('utf-8')
+    with app.state.store.connect() as db:
+        stored=db.execute("SELECT password_hash FROM users WHERE username='admin'").fetchone()[0]
     assert 'new-secret-1' not in stored and DEFAULT_PASSWORD not in stored
     with TestClient(create_app(settings_for(tmp_path,app_default_password=DEFAULT_PASSWORD))) as restarted:
-        assert restarted.post('/api/session',json={'password':DEFAULT_PASSWORD}).status_code==401
-        login(restarted,'new-secret-1')
+        assert restarted.post('/api/session',json={'username':'admin','password':DEFAULT_PASSWORD}).status_code==401
+        login(restarted,'new-secret-1','admin')
 
 
 def test_password_reset_returns_to_initial_and_invalidates_old_sessions(tmp_path):
@@ -98,11 +105,12 @@ def test_password_reset_returns_to_initial_and_invalidates_old_sessions(tmp_path
     assert access.generation() not in ('',changed)
 
 
-def test_without_initial_password_change_is_unavailable(tmp_path):
+def test_without_initial_password_still_requires_an_account(tmp_path):
     with TestClient(create_app(settings_for(tmp_path))) as client:
-        login(client)
-        assert client.get('/api/config').json()['password_required'] is False
-        assert change_password(client,'','new-secret-1').status_code==400
+        assert client.post('/api/session',json={}).status_code==422
+        assert client.get('/api/config').json()['password_required'] is True
+        login(client,DEFAULT_PASSWORD,'admin')
+        assert change_password(client,DEFAULT_PASSWORD,'new-secret-1').status_code==200
 
 
 def test_docker_image_initial_password_matches_app_default():

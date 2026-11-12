@@ -23,6 +23,8 @@ class Store:
                 created REAL NOT NULL, updated REAL NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS llm_preferences (
                 owner TEXT PRIMARY KEY, settings TEXT NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS legacy_owners (
+                owner TEXT PRIMARY KEY, user_id TEXT NOT NULL)''')
 
     @contextmanager
     def connect(self):
@@ -40,7 +42,9 @@ class Store:
 
     def llm_preferences(self, owner):
         with self.connect() as db:
-            row = db.execute('SELECT settings FROM llm_preferences WHERE owner=?', (owner,)).fetchone()
+            row = db.execute('SELECT settings FROM llm_preferences WHERE owner=? OR owner IN '
+                             '(SELECT owner FROM legacy_owners WHERE user_id=?) '
+                             'ORDER BY (owner=?) DESC,owner LIMIT 1', (owner,owner,owner)).fetchone()
         return json.loads(row['settings']) if row else None
 
     def save_llm_preferences(self, owner, settings):
@@ -67,13 +71,15 @@ class Store:
 
     def get(self,job_id,owner=None):
         with self.connect() as db:
-            row=db.execute('SELECT * FROM jobs WHERE id=?'+(' AND owner=?' if owner else ''),
-                           (job_id,owner) if owner else (job_id,)).fetchone()
+            row=db.execute('SELECT * FROM jobs WHERE id=?'+
+                           (' AND (owner=? OR owner IN (SELECT owner FROM legacy_owners WHERE user_id=?))' if owner else ''),
+                           (job_id,owner,owner) if owner else (job_id,)).fetchone()
         return self.decode(row)
 
     def list(self,owner):
         with self.connect() as db:
-            rows=db.execute('SELECT * FROM jobs WHERE owner=? ORDER BY created DESC LIMIT 50',(owner,)).fetchall()
+            rows=db.execute('SELECT * FROM jobs WHERE owner=? OR owner IN '
+                            '(SELECT owner FROM legacy_owners WHERE user_id=?) ORDER BY created DESC',(owner,owner)).fetchall()
         return [self.decode(row) for row in rows]
 
     def update(self,job_id,**values):

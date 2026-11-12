@@ -25,13 +25,13 @@ class Sessions:
         except FileExistsError: pass
         self.key=path.read_bytes()
 
-    def issue(self,owner=None,generation=''):
-        payload={'owner':owner or secrets.token_hex(16),'exp':int(time.time()+604800),'gen':generation}
+    def issue(self,owner=None,generation='',kind='legacy'):
+        payload={'owner':owner or secrets.token_hex(16),'exp':int(time.time()+604800),'gen':generation,'kind':kind}
         data=base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
         signature=hmac.new(self.key,data.encode(),hashlib.sha256).hexdigest()
         return data+'.'+signature
 
-    def owner(self,cookie,generation=None):
+    def owner(self,cookie,generation=None,kind=None):
         """Return the owner of a valid cookie. With generation, cookies issued before a password change are rejected."""
         try:
             data,signature=cookie.split('.',1)
@@ -40,6 +40,7 @@ class Sessions:
             value=json.loads(base64.urlsafe_b64decode(data+'='*(-len(data)%4)))
             if value['exp']<time.time(): return None
             if generation is not None and value.get('gen','')!=generation: return None
+            if kind is not None and value.get('kind')!=kind: return None
             return value['owner']
         except (AttributeError,ValueError,KeyError,TypeError): return None
 

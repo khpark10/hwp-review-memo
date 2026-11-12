@@ -8,6 +8,7 @@ services:
       - path: .env
         required: false
     environment:
+      TZ: Asia/Seoul
       APP_HOST: 0.0.0.0
       APP_PORT: 8765
       DATA_DIR: /app/data

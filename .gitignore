@@ -7,3 +7,4 @@ _review/
 /output/
 /_docker-build*.log
 /docker-release/
+/.codex-artifacts/

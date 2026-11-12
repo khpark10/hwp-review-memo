@@ -3,7 +3,7 @@
 한글 문서(HWP/HWPX)를 읽고 오탈자·주술 구조·**수치 불일치**·본문과 표/그림의 모순·서식 오류를 찾아,
 **본문은 고치지 않고** 한글의 메모(검토 의견)로 해당 위치에 붙여 주는 에이전트 스킬입니다.
 
-- 지원 에이전트: Claude Code, Codex, DeepSeek Harness(DSH), OpenCode, Pi
+- 지원 에이전트: Claude Code, Codex, DeepSeek Harness(DSH), OpenCode, Pi, Google Antigravity(agy)
 - 실행 환경: Windows x64, 한글(자동화 COM), CPython 3.12–3.15
 - 폐쇄망 설치용 wheel(`wheelhouse/`)과 설치기(`install_offline.py`) 포함
 

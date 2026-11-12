@@ -1,7 +1,7 @@
 {
-  "INSTALL_KO.md": "277bf7da3c401b993ef2cf1be8f09d4ea789ac29baa6f09745630cd7333b8860",
+  "INSTALL_KO.md": "be16e48e45a8e2aaa18b010bbe4783d3e5a2e19c9a59fa47791a3f9fd26d9004",
   "VALIDATION_KO.txt": "b395d9f41004d0b4c4827580bb0f336a5c3ffa4db21659b1e143fa60128907d3",
-  "install_offline.py": "dfaaa4ed140894c0dfd2627e49a2e5a8234d9f8dc931f343bf34a8b969516b46",
+  "install_offline.py": "f2a21ea4d7a5c6601df397203e7a250a283e9df2a4794360e9697818e2a4fe84",
   "examples/generated_test.hwpx": "cbdb06392523b5364113169c08df6264f33716c3e4dfe0f43bf860de86623af7",
   "examples/memos.json": "427cd4569b829a0a9c640a95aa4fb77b63aca4b34b831e38aba8846f48f9ac38",
   "wheelhouse/cp312/lxml-6.1.1-cp312-cp312-win_amd64.whl": "26e6eda8d38c1fcab1090dd196ee87cbd13788e531937610e2589085de074e77",
@@ -23,7 +23,7 @@
   "hwp-review-memo/SKILL.md": "e80b9394666f35846e65b55c52e82520c648d38cf995ba9b73ceb8b02df85376",
   "hwp-review-memo/requirements.txt": "113fd75b748225484c97d1df0a4043c5bf92dfec411d8bfcb65d65004df22019",
   "hwp-review-memo/agents/openai.yaml": "2c18ea2363c30943b426a1375e24d792ee9fc6beabc09c45aad59a58dfd6df0c",
-  "hwp-review-memo/references/offline-install.md": "277bf7da3c401b993ef2cf1be8f09d4ea789ac29baa6f09745630cd7333b8860",
+  "hwp-review-memo/references/offline-install.md": "be16e48e45a8e2aaa18b010bbe4783d3e5a2e19c9a59fa47791a3f9fd26d9004",
   "hwp-review-memo/scripts/chk_eq.py": "7519398669f3a2004c7e2e57f6b168c8263a9edd7841f9b1b5e5f0b295731701",
   "hwp-review-memo/scripts/dump_para.py": "2801a3aac41ce9828619ed9c2b27bc75e2d4476cb08fc7ada540438de4ed29b8",
   "hwp-review-memo/scripts/extract.py": "52f2a0ce9d90d2ce18626ef5a674481378fd9ad7631f6dd03ffa0ba62824f842",

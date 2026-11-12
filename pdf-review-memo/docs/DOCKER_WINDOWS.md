@@ -15,7 +15,7 @@ docker compose up -d
 docker compose exec review python scripts/show_password.py
 ```
 
-초기 비밀번호 `1q2w3e4r`로 **http://localhost:8765**에 로그인한 뒤 화면 위쪽의 **비밀번호 변경**에서 바꾼다. 바꾼 비밀번호는 데이터 볼륨에 해시로만 저장되므로 `show_password.py`로도 볼 수 없다. 잊었다면 `docker compose exec review python scripts/reset_password.py`로 초기 비밀번호로 되돌린다. 운영 문서와 바꾼 비밀번호는 이미지에 포함하지 않는다. PowerShell 실행 정책이 허용한다면 `./start.ps1`로 이미지 불러오기와 시작을 함께 처리할 수도 있다.
+아이디 `admin`과 기존 접근 비밀번호(새 설치는 초기 비밀번호)로 **http://localhost:8765**에 로그인한 뒤 화면 위쪽의 **비밀번호 변경**에서 바꾼다. 바꾼 비밀번호는 데이터 볼륨에 해시로만 저장되므로 `show_password.py`로도 볼 수 없다. 잊었다면 `docker compose exec review python scripts/reset_password.py`로 초기 비밀번호로 되돌린다. 운영 문서와 바꾼 비밀번호는 이미지에 포함하지 않는다. PowerShell 실행 정책이 허용한다면 `./start.ps1`로 이미지 불러오기와 시작을 함께 처리할 수도 있다.
 
 Docker 이미지 아카이브의 무결성은 Windows에서 다음으로 확인한다. 묶음의 SHA256SUMS와 같은 값이어야 한다.
 

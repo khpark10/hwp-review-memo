@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>사용자 관리 · 문서 검토실</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/admin.css"><script src="/static/admin.js" defer></script></head>
+<body><header class="topbar"><a class="brand" href="/">문서 검토실</a><a class="text-button" href="/">← 문서 검토로</a></header>
+<main class="shell admin-shell"><h1>사용자 관리</h1><p class="muted">계정을 만들거나 비밀번호를 재설정합니다. 계정을 비활성화해도 기록은 보존됩니다.</p><p id="message" role="status"></p>
+<div id="admin-content" hidden>
+<section class="card"><h2>새 사용자</h2><form id="create-user"><div class="admin-fields"><label class="field">아이디<input id="new-username" autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{2,31}" minlength="3" maxlength="32" required placeholder="영문·숫자 3~32자"></label><label class="field">임시 비밀번호<input id="user-password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required></label></div><button class="primary" type="submit">계정 만들기</button></form></section>
+<section class="card"><h2>등록된 계정</h2><p class="muted">임시 비밀번호를 받은 사용자에게는 로그인 후 비밀번호 변경 안내가 표시됩니다.</p><div id="users"></div></section>
+<section class="card"><h2>기존 브라우저 기록 이관</h2><p class="muted">기존 기록은 admin에 연결되어 있습니다. 문서 이름을 확인하고 소유할 계정을 선택하세요. 이관하면 이전 계정에서는 해당 기록이 보이지 않습니다.</p><div id="legacy-history"></div></section>
+</div></main></body></html>

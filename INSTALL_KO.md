@@ -43,9 +43,11 @@ python .\install_offline.py --dry-run
 # 특정 대상만 설치할 수도 있음 (여러 --target 사용 가능)
 python .\install_offline.py --target codex
 python .\install_offline.py --target claude --target pi
+python .\install_offline.py --target antigravity  # --target agy도 동일
 ```
 
-기본 명령은 **현재 Windows 사용자**의 Claude Code, Codex, DeepSeek Harness(DSH), OpenCode, Pi를 확인한다.
+기본 명령은 **현재 Windows 사용자**의 Claude Code, Codex, DeepSeek Harness(DSH), OpenCode, Pi,
+Google Antigravity(agy)를 확인한다.
 정해진 설정 폴더, PATH의 실행 파일/실행용 스크립트, 아래 환경변수만 확인한다. 에이전트를 실행하거나
 계정·인증·대화 기록·문서 내용을 읽지 않는다. 설정 폴더가 남아 있는 미사용 에이전트도 감지될 수 있다.
 에이전트가 전혀 감지되지 않으면 임의로 설치 폴더를 만들지 않고 종료하며 `--target` 사용을 안내한다.
@@ -72,6 +74,12 @@ SHA-256 목록은 전송 중 파일 손상을 찾는 용도이며 배포자의 �
 | DSH | `%USERPROFILE%\.dsh\skills\hwp-review-memo` | `DSH_HOME` |
 | OpenCode | `%USERPROFILE%\.config\opencode\skills\hwp-review-memo` | `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME` |
 | Pi | `%USERPROFILE%\.pi\agent\skills\hwp-review-memo` | `PI_CODING_AGENT_DIR` |
+| Google Antigravity(agy) | `%USERPROFILE%\.gemini\config\skills\hwp-review-memo` | 없음 |
+
+Antigravity는 `.gemini\config` 또는 `.gemini` 아래의 `antigravity`, `antigravity-cli`,
+`antigravity-ide` 폴더나 PATH의 `agy`/`antigravity` 명령으로 감지한다.
+설치 경로는 App·CLI·IDE가 함께 읽는 `.gemini\config\skills`를 사용한다.
+`--target antigravity`와 `--target agy`는 같은 경로를 선택한다.
 
 환경변수는 절대경로여야 한다. `--target codex`는 기존 명령과의 호환을 위해 `.codex\skills`에 설치하며
 `--target agents`로 공용 `.agents\skills` 경로를 직접 선택할 수 있다.
@@ -81,7 +89,8 @@ SHA-256 목록은 전송 중 파일 손상을 찾는 용도이며 배포자의 �
 경로 근거: [Claude Code](https://code.claude.com/docs/en/skills),
 [Codex](https://learn.chatgpt.com/docs/build-skills),
 [OpenCode](https://docs.opencode.ai/docs/skills/),
-[Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md).
+[Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md),
+[Google Antigravity](https://antigravity.google/docs/customization-discovery/).
 DSH는 작업 PC의 설치본 `@deepseek-ai/dsh`와 사용 중인 `.dsh/skills` 경로를 확인했다.
 
 ## 폴더만 복사하는 경우

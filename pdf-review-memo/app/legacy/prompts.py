@@ -26,9 +26,9 @@ _FINDING = {
     },
     "required": ["confidence", "type", "line", "quote", "problem", "suggestion"],
 }
-# maxItems·maxLength: 모델이 같은 지적을 되풀이해 출력이 잘리는 것을 막는다(무시하는 서버면 아래 복구가 받는다)
+# Keep comments concise without capping the number of valid findings in a batch.
 FINDINGS_SCHEMA = {"type": "object",
-                   "properties": {"findings": {"type": "array", "items": _FINDING, "maxItems": 8}},
+                   "properties": {"findings": {"type": "array", "items": _FINDING}},
                    "required": ["findings"]}
 
 NUMERIC_SCHEMA = {
@@ -79,7 +79,7 @@ def text_review(rows):
 예시(답의 모양):
 {{"findings": [{{"line": 14, "quote": "관림석", "type": "문장", "problem": "'관림석'은 '관람석'의 오타입니다.", "suggestion": "'관람석'으로 고쳐 주세요.", "confidence": "높음"}}]}}
 
-문제가 없으면 {{"findings": []}}로 답한다. 한 묶음에 많아야 8건.
+문제가 없으면 {{"findings": []}}로 답한다. 확실한 문제는 개수 제한 없이 모두 답하고 같은 문제를 반복하지 않는다.
 
 ---
 {numbered(rows)}"""
@@ -151,7 +151,7 @@ def consistency(rows):
 찾지 말 것: 산식·합계 재계산(이미 했음), 오탈자, 서식 문구, 문체.
 정상인 것: 제출일(2026년)과 사업 시행 연도(2027년)가 다른 것(신청은 전년도에 한다), 기투자·향후투자가 있는 다년도 사업,
 '시군비 부족분 ○백만원을 특별조정교부금으로 신청합니다'(서식 문장으로, 재원표가 특조금이어도 정상).
-quote는 문제를 보여 주는 쪽 줄에서 그대로 복사한다. problem에는 비교한 두 곳을 모두 적는다. 많아야 6건. 없으면 빈 배열.
+quote는 문제를 보여 주는 쪽 줄에서 그대로 복사한다. problem에는 비교한 두 곳을 모두 적는다. 확실한 모순은 개수 제한 없이 모두 답하고 같은 문제를 반복하지 않는다. 없으면 빈 배열.
 
 ---
 {numbered(rows)}"""

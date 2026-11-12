@@ -8,14 +8,22 @@ let savedConnection=null,localLlmHost='127.0.0.1',localLlmInDocker=false,connect
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').hidden=true,5500)}
 async function api(path,options={}){let response;try{response=await fetch(path,{credentials:'same-origin',...options})}catch{throw new Error('서버 연결과 선택한 파일을 확인해 주세요. 파일을 다시 선택한 뒤 재시도할 수 있습니다.')}if(!response.ok){let data;try{data=await response.json()}catch{data={detail:'요청 처리에 실패했습니다.'}}if(response.status===401&&!path.endsWith('/session'))showLogin();throw new Error(typeof data.detail==='string'?data.detail:'입력값을 확인하세요.')}return response.status===204?null:response.json()}
 function node(tag,className,text){const el=document.createElement(tag);if(className)el.className=className;if(text!==undefined)el.textContent=text;return el}
-function showLogin(){clearTimeout(timer);if(!$('login-dialog').open)$('login-dialog').showModal();$('password').focus()}
+function koreanDate(value,seconds=true){const date=new Date(value);if(value===null||value===undefined||value===''||isNaN(date))return '';const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',...(seconds?{second:'2-digit'}:{}),hourCycle:'h23'}).formatToParts(date);const p=Object.fromEntries(parts.map(part=>[part.type,part.value]));return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}${seconds?':'+p.second:''}`}
+function eventTime(event){if(typeof event.timestamp==='number')return koreanDate(event.timestamp*1000);const at=event.at||'';if(at.includes('T'))return koreanDate(at);if(/^\d{2}:\d{2}:\d{2}$/.test(at)&&event.timezone!=='Asia/Seoul'){const [h,m,s]=at.split(':');return `${String((Number(h)+9)%24).padStart(2,'0')}:${m}:${s}`}return at}
+function showLogin(){clearTimeout(timer);if(!$('login-dialog').open)$('login-dialog').showModal();$('username').focus()}
 function stateClass(status){return status==='starting'||status==='cancelling'?'running':status}
 async function initialize(){
   config=await api('/api/config');
+  const jobLimit=config.job_timeout?`전체 작업 제한 ${config.job_timeout}초`:'전체 작업 시간 제한 없음';
+  const llmLimit=config.llm_timeout?`LLM 응답 대기 ${config.llm_timeout}초`:'LLM 응답 대기 제한 없음';
+  $('full-mode-description').textContent=`${jobLimit} · ${llmLimit} · 수치 문맥까지 LLM이 판정`;
+  $('fast-mode-description').textContent=`${config.fast_review_minutes}분간 검토 후 PDF 작성 · 오탈자·앞뒤 모순 우선 · 수치는 프로그램 계산만`;
   $('upload-limit').textContent=`한 번에 문서 1개 · 최대 ${config.max_upload_mb}MB`;
   $('logout').hidden=!config.password_required;
   $('change-password').hidden=!(config.password_required&&config.authenticated);
   $('password-notice').hidden=!config.password_default;
+  $('account-label').textContent=config.user?config.user.username:'';
+  $('admin-link').hidden=!(config.user&&config.user.is_admin);
   const hours=config.retention_hours;
   const duration=hours%24===0?`${hours/24}일`:`${hours}시간`;
   $('retention-note').textContent=hours===0
@@ -89,7 +97,7 @@ $('save-settings').addEventListener('click',async()=>{
   try{await persistSettings(reviewValues());toast('서버와 검토 설정을 저장했습니다. 다음 검토부터 적용됩니다.')}
   catch(error){toast(error.message)}finally{button.disabled=false}
 });
-$('login-form').addEventListener('submit',async event=>{event.preventDefault();try{await api('/api/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('password').value})});$('password').value='';$('login-error').textContent='';$('login-dialog').close();await initialize()}catch(error){$('login-error').textContent=error.message}});
+$('login-form').addEventListener('submit',async event=>{event.preventDefault();try{await api('/api/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('username').value,password:$('password').value})});$('password').value='';$('login-error').textContent='';$('login-dialog').close();location.reload()}catch(error){$('login-error').textContent=error.message}});
 $('login-dialog').addEventListener('cancel',event=>event.preventDefault());
 $('logout').addEventListener('click',async()=>{await api('/api/session',{method:'DELETE'});location.reload()});
 function openPasswordDialog(){$('password-form').reset();$('password-error').textContent='';$('password-dialog').showModal();$('current-password').focus()}
@@ -104,7 +112,7 @@ $('password-form').addEventListener('submit',async event=>{
   try{
     await api('/api/password',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_password:current,new_password:next})});
     $('password-form').reset();$('password-dialog').close();$('password-notice').hidden=true;
-    toast('접근 비밀번호를 변경했습니다. 다음 접속부터 새 비밀번호를 사용하세요.')
+    toast('내 비밀번호를 변경했습니다. 문서와 결과는 그대로 유지됩니다.')
   }catch(error){$('password-error').textContent=error.message}finally{button.disabled=false}
 });
 function chooseFile(value){if(!value)return;if(!/\.(hwp|hwpx)$/i.test(value.name))return toast('HWP 또는 HWPX 파일을 선택하세요.');if(value.size>config.max_upload_mb*1024**2)return toast('파일 크기 제한을 초과했습니다.');file=value;$('file-title').textContent=value.name;$('file-description').textContent=(value.size/1024**2).toFixed(2)+' MB · 다른 파일을 선택하려면 클릭';$('dropzone').classList.add('selected');$('start').disabled=false}
@@ -129,7 +137,7 @@ $('refresh-models').addEventListener('click',async()=>{
   }catch(error){if(revision===connectionRevision){$('model-status').textContent=error.message;$('model-status').classList.add('error-text')}}
   finally{button.disabled=false}
 });
-async function refreshJobs(){const values=await api('/api/jobs');if(!values.length){$('job-list').replaceChildren(node('div','empty-state','아직 맡긴 문서가 없습니다. 첫 문서를 올려 검토를 시작해 보세요.'));return}$('job-list').replaceChildren(...values.map(value=>{const row=node('button','job-row');row.style.width='100%';row.style.textAlign='left';row.append(node('span','doc-icon',value.kind.toUpperCase()));const main=node('span','job-row-main');main.append(node('strong','',value.filename),node('small','',new Date(value.created*1000).toLocaleString('ko-KR')+' · '+(MODE_LABEL[value.options.mode]||'정밀 검토')+' · '+value.options.model));row.append(main,node('span','status '+stateClass(value.status),labels[value.status]||value.status),node('span','muted','→'));row.addEventListener('click',()=>openJob(value.id));return row}))}
+async function refreshJobs(){const values=await api('/api/jobs');if(!values.length){$('job-list').replaceChildren(node('div','empty-state','아직 맡긴 문서가 없습니다. 첫 문서를 올려 검토를 시작해 보세요.'));return}$('job-list').replaceChildren(...values.map(value=>{const row=node('button','job-row');row.style.width='100%';row.style.textAlign='left';row.append(node('span','doc-icon',value.kind.toUpperCase()));const main=node('span','job-row-main');main.append(node('strong','',value.filename),node('small','',koreanDate(value.created*1000)+' KST'+' · '+(MODE_LABEL[value.options.mode]||'정밀 검토')+' · '+value.options.model));row.append(main,node('span','status '+stateClass(value.status),labels[value.status]||value.status),node('span','muted','→'));row.addEventListener('click',()=>openJob(value.id));return row}))}
 $('refresh-jobs').addEventListener('click',()=>refreshJobs().catch(error=>toast(error.message)));
 async function openJob(id){clearTimeout(timer);page=1;selected='';if(location.hash!=='#job='+id)history.replaceState(null,'','#job='+id);$('home-view').hidden=true;$('job-view').hidden=false;$('detail-card').hidden=false;resetDetail();try{job=await api('/api/jobs/'+id);renderJob();pollDetail();if(!terminal.has(job.status))timer=setTimeout(poll,1200)}catch(error){toast(error.message)}}
 async function poll(){try{const latest=await api('/api/jobs/'+job.id);job=latest;renderJob();if(!terminal.has(job.status))timer=setTimeout(poll,1500);else pollDetail()}catch(error){toast(error.message)}}
@@ -149,13 +157,13 @@ showVersion();
 async function showVersion(){
   let v;
   try{const response=await fetch('/api/version',{credentials:'same-origin'});if(!response.ok)return;v=await response.json()}catch{return}
-  const when=value=>{const d=new Date(value);if(!value||isNaN(d))return '';const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`};
+  const when=value=>koreanDate(value,false);
   const parts=[`v${v.version}`];
   if(v.revision)parts.push(v.revision+(v.dirty?' +수정':''));
   if(when(v.commit_date))parts.push(`커밋 ${when(v.commit_date)}`);
   if(when(v.build_time))parts.push(`빌드 ${when(v.build_time)}`);
   if(!v.revision)parts.push('개발본(커밋 정보 없음)');
-  $('app-version').textContent=parts.join(' · ');
+  $('app-version').textContent=parts.join(' · ')+' · KST';
   $('app-version').title=[`버전 ${v.version}`,v.revision&&`커밋 ${v.revision}${v.dirty?' (커밋하지 않은 수정 포함)':''}`,
     v.commit_date&&`커밋 시각 ${v.commit_date}`,v.build_time&&`이미지 빌드 ${v.build_time}`,
     `정보 출처: ${{image:'Docker 이미지',git:'저장소(git)',unknown:'없음'}[v.source]||v.source}`].filter(Boolean).join('\n');
@@ -207,7 +215,7 @@ function startClock() {
     const lastEvent = detailEvents[detailEvents.length - 1];
     if (lastStart && lastEvent && lastEvent.seq === lastStart.seq && !$('detail-wait').hidden) {
       const spent = Math.max(0, liveElapsed() - lastStart.elapsed);
-      $('detail-wait-text').textContent = lastStart.task + ' 응답을 기다리는 중 · ' + spent.toFixed(1) + '초 경과' + (lastStart.attempt ? ' · 재시도 ' + lastStart.attempt : '');
+      $('detail-wait-text').textContent = (lastStart.message || lastStart.task + ' 응답을 기다리는 중') + ' · ' + spent.toFixed(1) + '초 경과';
     }
   }, 1000);
 }
@@ -245,7 +253,7 @@ function estimateRemaining(events) {
 // LLM 호출은 시간을 예측하기 어렵지만, 지금까지의 평균 응답 시간과
 // 남은 판단 수(단계 메시지의 총계에서 현재 위치를 뺀 값)로 어림한다.
 function estimateFromLlm(events) {
-  const done = events.filter(e => e.kind === 'llm' && e.phase !== 'start' && !e.cached && !e.error && e.seconds > 0);
+  const done = events.filter(e => e.kind === 'llm' && e.phase !== 'start' && e.phase !== 'retry' && !e.cached && !e.error && e.seconds > 0);
   if (done.length < 2) return null;
   const average = done.reduce((sum, e) => sum + e.seconds, 0) / done.length;
 
@@ -281,13 +289,14 @@ function renderDetail() {
   $('detail-eta').textContent = terminal.has(job.status) ? '—' : (remaining == null ? '계산 중' : elapsedText(remaining));
 
   const llmDone = events.filter(e => e.kind === 'llm' && e.phase !== 'start');
-  const calls = llmDone.filter(e => !e.cached && !e.error).length;
+  const calls = llmDone.filter(e => e.phase !== 'retry' && !e.cached && !e.error).length;
+  const retries = llmDone.filter(e => e.phase === 'retry').length;
   const cached = llmDone.filter(e => e.cached).length;
   const failed = llmDone.filter(e => e.error).length;
-  $('detail-calls').textContent = calls + (failed ? ' (실패 ' + failed + ')' : '');
+  $('detail-calls').textContent = calls + (failed ? ' (실패 ' + failed + ')' : '') + (retries ? ' · 토큰 확장 ' + retries + '회' : '');
   $('detail-cached').textContent = cached;
   $('detail-findings').textContent = events.filter(e => e.kind === 'finding').length;
-  const secs = llmDone.filter(e => e.seconds && !e.cached && !e.error).map(e => e.seconds);
+  const secs = llmDone.filter(e => e.phase !== 'retry' && e.seconds && !e.cached && !e.error).map(e => e.seconds);
   $('detail-avg').textContent = secs.length ? (secs.reduce((a,b)=>a+b,0)/secs.length).toFixed(1) + '초' : '—';
   let tin = 0, tout = 0;
   for (const e of llmDone) {
@@ -315,7 +324,7 @@ function renderDetail() {
   if (waiting && !finished) {
     const since = lastStart.elapsed;
     const spent = Math.max(0, liveElapsed() - since);
-    $('detail-wait-text').textContent = lastStart.task + ' 응답을 기다리는 중 · ' + spent.toFixed(1) + '초 경과' + (lastStart.attempt ? ' · 재시도 ' + lastStart.attempt : '');
+    $('detail-wait-text').textContent = (lastStart.message || lastStart.task + ' 응답을 기다리는 중') + ' · ' + spent.toFixed(1) + '초 경과';
     $('detail-wait').hidden = false;
   } else $('detail-wait').hidden = true;
 
@@ -342,9 +351,9 @@ function renderDetail() {
     $('detail-llm-rows').replaceChildren(...rows.map(e => {
       const tr = node('tr');
       const u = e.usage || {};
-      const note = e.cached ? '캐시 재사용' : (e.error ? '오류: ' + e.error : (u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens ? '생각 ' + u.completion_tokens_details.reasoning_tokens : ''));
+      const note = e.cached ? '캐시 재사용' : (e.message || (e.error ? '오류: ' + e.error : (u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens ? '생각 ' + u.completion_tokens_details.reasoning_tokens : '')));
       tr.append(
-        node('td', 'muted', e.at || ''),
+        node('td', 'muted', eventTime(e)),
         node('td', '', e.task || ''),
         node('td', 'num', e.seconds != null ? e.seconds : '—'),
         node('td', 'num', u.prompt_tokens ? u.prompt_tokens.toLocaleString() : (e.prompt_chars ? '~' + Math.round(e.prompt_chars/4) : '—')),
@@ -362,7 +371,7 @@ function renderDetail() {
   const stick = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
   pre.replaceChildren(...logLines.map(e => {
     const line = node('span', e.kind === 'end' && e.status === 'failed' ? 'err' : (e.kind === 'stage' ? 'ev' : 't'));
-    let text = '[' + (e.at || '') + '] ';
+    let text = '[' + eventTime(e) + ' KST] ';
     if (e.kind === 'run') text += '▶ 시작 · ' + (MODE_LABEL[e.mode] || '정밀 검토') + (e.time_limit_seconds ? ' (제한 ' + Math.round(e.time_limit_seconds / 60) + '분)' : '') + ' · ' + e.filename + ' · 모델 ' + e.model + ' · 변환기 ' + e.converter + ' · ' + (e.source_kind || '');
     else if (e.kind === 'stage') text += e.stage + ' · ' + e.message + ' (' + (e.percent != null ? e.percent + '%' : '') + ')';
     else if (e.kind === 'document') text += '본문 ' + e.lines + '행 · 표 ' + e.tables + '개';

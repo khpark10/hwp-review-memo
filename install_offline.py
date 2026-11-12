@@ -17,9 +17,11 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 SKILL_NAME = "hwp-review-memo"
 RELEASE = "2026.11.04.1"
-AGENTS = ("claude", "codex", "dsh", "opencode", "pi")
+AGENTS = ("claude", "codex", "dsh", "opencode", "pi", "antigravity")
+TARGET_ALIASES = {"agy": "antigravity"}
 LABELS = {"claude": "Claude Code", "codex": "Codex", "dsh": "DeepSeek Harness (DSH)",
-          "opencode": "OpenCode", "pi": "Pi", "agents": "Shared Agent Skills"}
+          "opencode": "OpenCode", "pi": "Pi", "antigravity": "Google Antigravity (agy)",
+          "agents": "Shared Agent Skills"}
 
 
 def profile_dir():
@@ -45,6 +47,7 @@ def agent_roots():
         "dsh": config_dir("DSH_HOME", profile / ".dsh"),
         "opencode": config_dir("OPENCODE_CONFIG_DIR", xdg / "opencode"),
         "pi": config_dir("PI_CODING_AGENT_DIR", profile / ".pi" / "agent"),
+        "antigravity": profile / ".gemini" / "config",
         "agents": profile / ".agents",
     }
 
@@ -64,13 +67,22 @@ def discover_agents(roots):
     detected = {}
     for name in AGENTS:
         evidence = []
-        if roots[name].is_dir():
-            evidence.append(f"config directory: {roots[name]}")
-        if os.environ.get(variables[name]):
-            evidence.append(f"environment: {variables[name]}")
-        command = find_command(name)
-        if command:
-            evidence.append(f"CLI: {command}")
+        directories = [roots[name]]
+        commands = (name,)
+        if name == "antigravity":
+            directories.extend(roots[name].parent / folder for folder in
+                               ("antigravity", "antigravity-cli", "antigravity-ide"))
+            commands = ("agy", "antigravity")
+        for directory in directories:
+            if directory.is_dir():
+                evidence.append(f"config directory: {directory}")
+        variable = variables.get(name)
+        if variable and os.environ.get(variable):
+            evidence.append(f"environment: {variable}")
+        for command_name in commands:
+            command = find_command(command_name)
+            if command:
+                evidence.append(f"CLI: {command}")
         if evidence:
             detected[name] = evidence
     return detected
@@ -197,7 +209,7 @@ def install_packages(wheels):
 
 def main():
     ap = argparse.ArgumentParser(description="Offline HWP skill setup for detected local agents (default: auto)")
-    ap.add_argument("--target", action="append", choices=(*AGENTS, "agents"),
+    ap.add_argument("--target", action="append", choices=(*AGENTS, *TARGET_ALIASES, "agents"),
                     help="Install only to a named target (repeatable); default: detect all supported agents")
     ap.add_argument("--packages-only", action="store_true", help="Install Python packages without copying skills")
     ap.add_argument("--list-agents", action="store_true", help="Show detection and paths; change nothing")
@@ -211,7 +223,8 @@ def main():
     for name in AGENTS:
         state = "; ".join(detected[name]) if name in detected else "not detected"
         print(f"{LABELS[name]}: {state}")
-    selected = [] if args.packages_only else list(dict.fromkeys(args.target or detected))
+    selected = [] if args.packages_only else list(dict.fromkeys(
+        TARGET_ALIASES.get(name, name) for name in (args.target or detected)))
     plan = install_plan(selected, roots, automatic=args.target is None)
     print("\nInstallation destinations:")
     for entry in plan:

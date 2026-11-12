@@ -1,5 +1,4 @@
 from contextlib import asynccontextmanager
-import ipaddress
 import json
 from pathlib import Path
 import shutil
@@ -7,13 +6,14 @@ from urllib.parse import urlsplit
 import uuid
 
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .auth import AccessPassword, PasswordError, Sessions
+from .auth import Sessions
+from .accounts import AccountAuth
 from .config import LLMConnection, LLMPreferences, ReviewOptions, Settings
 from . import connections
 from .documents import DocumentError, inspect_upload
@@ -22,6 +22,7 @@ from .version import version_info
 from .llm import models
 from .manager import JobManager
 from .store import TERMINAL, Store
+from .text_review import TextReviewBusy, TextReviewRequest, TextReviewService
 
 STATIC=Path(__file__).parent/'static'
 COOKIE='review_session'
@@ -52,23 +53,32 @@ def create_app(settings: Settings|None=None):
     settings.data_dir=settings.data_dir.resolve()
     store=Store(settings.data_dir)
     sessions=Sessions(settings.data_dir)
-    access=AccessPassword(settings.data_dir,settings.app_password or settings.app_default_password)
+    auth=AccountAuth(settings,store,sessions)
     manager=JobManager(settings,store)
+    text_reviews=TextReviewService(settings.text_review_concurrency)
 
     @asynccontextmanager
     async def lifespan(app):
         if not settings.testing: manager.start()
         try: yield
         finally:
+            text_reviews.close()
             if not settings.testing: manager.stop()
 
     app=FastAPI(title='PDF Review Memo',version='0.1.0',lifespan=lifespan,docs_url=None,redoc_url=None)
     app.state.settings,app.state.store,app.state.manager=settings,store,manager
+    app.state.text_reviews=text_reviews
+    app.state.accounts=auth.accounts
+    auth.install_routes(app)
     app.add_middleware(BodyLimit,limit=settings.max_upload_mb*1024**2+1024**2)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
         # Validation errors may otherwise echo API-key input back to the browser.
+        if request.url.path.startswith(('/api/session','/api/password','/api/admin/')):
+            return JSONResponse({'detail':'아이디와 비밀번호 등 입력값의 형식과 길이를 확인하세요.'},status_code=422)
+        if request.url.path == '/api/text-review':
+            return JSONResponse({'detail': '검토할 글과 설정을 확인하세요. 검토 요청은 2,000자까지 입력할 수 있습니다.'}, status_code=422)
         return JSONResponse({'detail': '입력 형식을 확인하세요. 서버 주소는 http:// 또는 https://로 입력하세요.'}, status_code=422)
 
     @app.middleware('http')
@@ -85,18 +95,7 @@ def create_app(settings: Settings|None=None):
             response.headers['Cache-Control']='no-store'
         return response
 
-    def current_owner(request: Request):
-        return sessions.owner(request.cookies.get(COOKIE),access.generation())
-
-    def set_session(response,owner_id):
-        token=sessions.issue(owner_id,access.generation())
-        response.set_cookie(COOKIE,token,max_age=604800,httponly=True,samesite='strict',secure=settings.cookie_secure)
-        return response
-
-    def owner(request: Request):
-        value=current_owner(request)
-        if not value: raise HTTPException(401,'로그인이 필요합니다.')
-        return value
+    owner=auth.owner
 
     def owned(job_id,who):
         try: store.directory(job_id)
@@ -119,6 +118,27 @@ def create_app(settings: Settings|None=None):
     @app.get('/')
     def index(): return FileResponse(STATIC/'index.html')
 
+    @app.get('/text-review')
+    def text_review_page(): return FileResponse(STATIC/'text-review.html')
+
+    @app.post('/api/text-review')
+    def text_review(data: TextReviewRequest, who=Depends(owner)):
+        if not data.text.strip(): raise HTTPException(422, '검토할 글을 입력하세요.')
+        if len(data.text)>settings.text_review_max_chars:
+            raise HTTPException(413, f'텍스트는 한 번에 {settings.text_review_max_chars:,}자까지 검토할 수 있습니다.')
+        saved=store.llm_preferences(who)
+        defaults=connections.review_options(saved or connections.defaults(settings))
+        overrides=data.model_dump(include={'model','think'},exclude_none=True)
+        selected=ReviewOptions(**(defaults|overrides|{'mode':'full'}))
+        connection=connections.resolve(settings,saved,LLMConnection(server=selected.server,backend=selected.backend))
+        snapshot=settings.model_copy(update={'llm_server':connection['server'],'llm_api_key':connection['api_key']})
+        try: stream=text_reviews.start(who,data.text,data.instructions,snapshot,selected)
+        except TextReviewBusy as exc: raise HTTPException(429,str(exc)) from None
+        return StreamingResponse(stream,media_type='application/x-ndjson',headers={'X-Accel-Buffering':'no','Cache-Control':'no-store'})
+
+    @app.get('/admin')
+    def admin_page(): return FileResponse(STATIC/'admin.html')
+
     @app.get('/api/health')
     def health():
         if settings.converter=='command': available=bool(settings.converter_command)
@@ -137,34 +157,7 @@ def create_app(settings: Settings|None=None):
 
     @app.get('/api/config')
     def config(request: Request):
-        authenticated=bool(current_owner(request))
-        return settings.public()|{'authenticated':authenticated,'password_required':access.required,
-                                  'password_default':authenticated and access.is_default}
-
-    @app.post('/api/session')
-    def login(request: Request,data: dict=Body(default={})):
-        if access.required:
-            if not access.verify(str(data.get('password',''))): raise HTTPException(401,'접근 비밀번호가 맞지 않습니다.')
-        elif not settings.testing:
-            try: local=ipaddress.ip_address(request.client.host).is_loopback
-            except ValueError: local=False
-            if not local: raise HTTPException(403,'외부 접속에는 APP_PASSWORD 설정이 필요합니다.')
-        # Keep the browser's job ownership even if its cookie predates a password change.
-        return set_session(JSONResponse({'ok':True}),sessions.owner(request.cookies.get(COOKIE)))
-
-    @app.put('/api/password')
-    def change_password(data: dict=Body(default={}),who=Depends(owner)):
-        if not access.required: raise HTTPException(400,'이 서버는 접근 비밀번호를 사용하지 않습니다.')
-        try: access.change(str(data.get('current_password','')),str(data.get('new_password','')))
-        except PasswordError as exc: raise HTTPException(exc.status,str(exc)) from None
-        # Other browsers' sessions end; this browser keeps its session and jobs.
-        return set_session(JSONResponse({'ok':True}),who)
-
-    @app.delete('/api/session')
-    def logout():
-        response=JSONResponse({'ok':True})
-        response.delete_cookie(COOKIE)
-        return response
+        return settings.public()|auth.public(request)
 
     @app.get('/api/models')
     async def model_list(who=Depends(owner)):
@@ -201,8 +194,8 @@ def create_app(settings: Settings|None=None):
     def job_events(job_id: str, since: int = 0, who=Depends(owner)):
         job = owned(job_id, who)
         path = store.directory(job_id)/'events.jsonl'
-        events = read_events(path, since=since)
-        value = {'events': events, 'summary': summarize(read_events(path)), 'status': job['status'],
+        events = read_events(path, since=since, legacy_timezone=settings.legacy_log_timezone)
+        value = {'events': events, 'summary': summarize(read_events(path, legacy_timezone=settings.legacy_log_timezone)), 'status': job['status'],
                  'stage': job['stage'], 'message': job['message'], 'progress': job['progress']}
         if job['status'] in TERMINAL:
             value['next'] = None

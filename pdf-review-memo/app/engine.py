@@ -46,7 +46,7 @@ def parallel(items, call, workers):
             except LLMError as exc: yield item, exc
 
 
-def review(document: ReviewDocument, llm, options: ReviewOptions, progress=lambda *args: None, max_findings=1000,
+def review(document: ReviewDocument, llm, options: ReviewOptions, progress=lambda *args: None, max_findings=0,
            on_finding=None, concurrency=1):
     """Review a document.
 
@@ -57,19 +57,22 @@ def review(document: ReviewDocument, llm, options: ReviewOptions, progress=lambd
     fast = options.mode == 'fast'
     lines = document.lines
     findings, dropped, warnings, decisions = [], [], [], []
+    finding_keys = set()
     coverage = {'mode': options.mode, 'text_batches': 0, 'text_completed': 0, 'numeric_candidates': 0, 'numeric_decided': 0,
                 'pair_batches': 0, 'pair_completed': 0, 'consistency_batches': 0, 'consistency_completed': 0}
 
     def add(kind, line, quote, comment, source, evidence='', confidence='높음',verification='model_review',cell_ids=None,relation_id='',context_judgment=''):
         if not comment.strip(): return
-        if any(f.kind == kind and f.line == line and f.quote == quote and f.comment == comment for f in findings): return
-        if len(findings) >= max_findings:
+        key = (kind, line, quote, comment)
+        if key in finding_keys: return
+        if max_findings > 0 and len(findings) >= max_findings:
             if '검토 의견 수 제한에 도달했습니다. 나머지 지적은 검토 미완료입니다.' not in warnings:
                 warnings.append('검토 의견 수 제한에 도달했습니다. 나머지 지적은 검토 미완료입니다.')
             return
         finding = Finding(f'M{len(findings)+1:04}', kind, line, quote, comment, source, confidence, evidence,
                           verification=verification,cell_ids=cell_ids or [],relation_id=relation_id,context_judgment=context_judgment)
         findings.append(finding)
+        finding_keys.add(key)
         # 화면에서 기다리지 않도록 의견이 생길 때마다 바로 알린다.
         if on_finding: on_finding(finding)
 

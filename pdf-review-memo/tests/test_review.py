@@ -20,9 +20,9 @@ def test_numeric_audit_regressions(expression,expected):
     assert result and Decimal(result[0]['calculated'])==Decimal(expected)
 
 
-@pytest.mark.parametrize('think,expect_escalation',[('off',False),('low',True)])
-def test_reasoning_budget_escalates_when_truncated(tmp_path,think,expect_escalation):
-    """추론 단계에서 출력이 잘리면 상한을 늘려 다시 묻는다."""
+@pytest.mark.parametrize('think',['off','low'])
+def test_reasoning_budget_escalates_when_truncated(tmp_path,think):
+    """생각 단계와 무관하게 출력이 잘리면 상한을 두 배로 늘려 다시 묻는다."""
     from app.llm import Truncated
 
     settings=Settings(_env_file=None,llm_server='http://127.0.0.1:1',llm_think=think,llm_retries=0,testing=True)
@@ -35,14 +35,10 @@ def test_reasoning_budget_escalates_when_truncated(tmp_path,think,expect_escalat
         return '{}',None
     client.backend='openai'
     client.detect=lambda: None
+    client.limits_loaded=True
     client._post=fake_post
-    if expect_escalation:
-        assert client.request('u',{})==('{}',None)
-        assert len(ceilings)==2 and ceilings[1]>ceilings[0]
-    else:
-        # 생각 단계를 끄면 늘릴 여지가 없으므로 바로 실패한다.
-        with pytest.raises(LLMError): client.request('u',{})
-        assert len(ceilings)==1
+    assert client.request('u',{})==('{}',None)
+    assert len(ceilings)==2 and ceilings[1]==ceilings[0]*2
     client.close()
 
 

@@ -69,14 +69,16 @@ class JobManager:
                 for job_id,(process,log,started) in list(self.active.items()):
                     job=self.store.get(job_id)
                     cancelled=bool(job and job['cancel'])
-                    timed_out=time.monotonic()-started>self.settings.job_timeout
                     finished=process.poll() is not None
+                    timed_out=(not finished and self.settings.job_timeout>0
+                               and time.monotonic()-started>self.settings.job_timeout)
                     if not (cancelled or timed_out or finished): continue
                     if not finished or os.name!='nt': terminate(process)
                     if cancelled:
                         self.store.update(job_id,status='cancelled',stage='cancelled',message='사용자가 작업을 취소했습니다.')
                     elif timed_out:
-                        self.store.update(job_id,status='failed',stage='failed',message='전체 작업 시간이 초과되었습니다.')
+                        self.store.update(job_id,status='failed',stage='failed',
+                                          message=f'전체 작업 시간 제한({self.settings.job_timeout}초)을 초과했습니다.')
                     elif job and job['status'] not in TERMINAL:
                         self.store.update(job_id,status='failed',stage='failed',message='검토 프로세스가 예기치 않게 종료되었습니다.')
                     log.close()

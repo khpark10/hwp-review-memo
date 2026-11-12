@@ -29,7 +29,7 @@ def main():
         health.raise_for_status()
         assert health.json()['converter'] == 'libreoffice', health.text
         assert health.json()['converter_available'], health.text
-        response = client.post('/api/session', json={'password': password})
+        response = client.post('/api/session', json={'username': os.environ.get('SMOKE_USERNAME', 'admin'), 'password': password})
         response.raise_for_status()
         assert client.cookies, 'Login did not set a session cookie'
         response = client.get('/api/models')

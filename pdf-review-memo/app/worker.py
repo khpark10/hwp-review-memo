@@ -40,7 +40,8 @@ def run(job_id,settings=None):
         limit=settings.fast_review_minutes*60 if fast else None
         journal.emit('run',filename=job['filename'],source_kind=job['kind'],model=options.model,
                      backend=options.backend,server=settings.llm_server,think=options.think,converter=settings.converter,
-                     mode=options.mode,time_limit_seconds=limit,concurrency=settings.llm_concurrency)
+                     mode=options.mode,time_limit_seconds=limit,concurrency=settings.llm_concurrency,
+                     job_timeout_seconds=settings.job_timeout or None,llm_timeout_seconds=settings.llm_timeout or None)
         progress('converting','문서를 PDF로 변환하는 중',5)
         source=directory/('source.'+job['kind'])
         pdf=convert(source,work,settings)

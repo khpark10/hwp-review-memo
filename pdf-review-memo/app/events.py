@@ -8,6 +8,7 @@ import json
 import threading
 import time
 from pathlib import Path
+from .timestamps import display_event, event_stamp
 
 
 class EventLog:
@@ -22,7 +23,7 @@ class EventLog:
     def emit(self, event, **fields):
         with self._lock:
             self.seq += 1
-            record = {'seq': self.seq, 'kind': event, 'at': time.strftime('%H:%M:%S'),
+            record = {'seq': self.seq, 'kind': event, **event_stamp(),
                       'elapsed': round(time.monotonic() - self.started, 1)}
             record.update(fields)
             self._stream.write(json.dumps(record, ensure_ascii=False) + '\n')
@@ -36,7 +37,7 @@ class EventLog:
             pass
 
 
-def read_events(path: Path, since: int = 0, limit: int = 2000):
+def read_events(path: Path, since: int = 0, limit: int = 2000, legacy_timezone: str = 'UTC'):
     """events.jsonl에서 since보다 큰 seq의 기록만 읽는다."""
     if not path.is_file():
         return []
@@ -52,7 +53,7 @@ def read_events(path: Path, since: int = 0, limit: int = 2000):
                 except ValueError:
                     continue
                 if record.get('seq', 0) > since:
-                    events.append(record)
+                    events.append(display_event(record, legacy_timezone))
                     if len(events) >= limit:
                         break
     except OSError:
@@ -62,7 +63,7 @@ def read_events(path: Path, since: int = 0, limit: int = 2000):
 
 def summarize(events):
     """LLM 호출·발견 수 같은 누적 값을 이벤트 목록에서 다시 계산한다."""
-    llm = {'calls': 0, 'cached': 0, 'failed': 0, 'seconds': 0.0,
+    llm = {'calls': 0, 'cached': 0, 'failed': 0, 'retries': 0, 'seconds': 0.0,
            'prompt_tokens': 0, 'completion_tokens': 0, 'reasoning_tokens': 0}
     findings = 0
     waiting = None
@@ -72,14 +73,21 @@ def summarize(events):
         if kind == 'llm' and event.get('phase') == 'start':
             waiting = {'task': event.get('task'), 'attempt': event.get('attempt', 0)}
         elif kind == 'llm':
-            waiting = None
-            if event.get('cached'):
+            retrying = event.get('phase') == 'retry'
+            if retrying:
+                llm['retries'] += 1
+            else:
+                waiting = None
+            if retrying:
+                pass
+            elif event.get('cached'):
                 llm['cached'] += 1
             elif event.get('error'):
                 llm['failed'] += 1
             else:
                 llm['calls'] += 1
-            llm['seconds'] += event.get('seconds') or 0
+            # A completed logical request already includes its token retries' elapsed time.
+            if not retrying: llm['seconds'] += event.get('seconds') or 0
             usage = event.get('usage') or {}
             llm['prompt_tokens'] += usage.get('prompt_tokens') or 0
             llm['completion_tokens'] += usage.get('completion_tokens') or 0
